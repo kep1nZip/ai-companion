@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtGui import QPixmap, QPainter, QPainterPath
@@ -70,7 +72,7 @@ class AvatarLabel(QLabel):
 class ChatBubble(QFrame):
     """Satu gelembung pesan, milik Teacher atau Arona."""
 
-    def __init__(self, text: str, is_user: bool):
+    def __init__(self, text: str, is_user: bool, timestamp: Optional[datetime] = None):
         super().__init__()
         self.setObjectName("userBubble" if is_user else "aronaBubble")
 
@@ -84,9 +86,19 @@ class ChatBubble(QFrame):
         text_width = max(label.fontMetrics().horizontalAdvance(line) for line in text.split("\n") or [""])
         label.setMinimumWidth(min(text_width + 8, 460))
 
+        # Timestamp kecil di bawah teks (jam:menit); tooltip = tanggal + detik.
+        # Waktu pesan DITENTUKAN saat bubble dibuat (percakapan tidak di-persist).
+        sent_at = timestamp or datetime.now()
+        time_label = QLabel(sent_at.strftime("%H:%M"))
+        time_label.setObjectName("bubbleTime")
+        time_label.setToolTip(sent_at.strftime("%d/%m/%Y %H:%M:%S"))
+        time_label.setAlignment((Qt.AlignRight if is_user else Qt.AlignLeft) | Qt.AlignVCenter)
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setContentsMargins(14, 10, 14, 8)
+        layout.setSpacing(3)
         layout.addWidget(label)
+        layout.addWidget(time_label)
 
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self.setMaximumWidth(500)
@@ -113,8 +125,8 @@ class ChatArea(QScrollArea):
         self._user_avatar = _load_circular_avatar(_USER_ICON_PATH)
         self._arona_avatar = _load_circular_avatar(_ARONA_ICON_PATH)
 
-    def add_message(self, text: str, is_user: bool) -> None:
-        bubble = ChatBubble(text, is_user)
+    def add_message(self, text: str, is_user: bool, timestamp: Optional[datetime] = None) -> None:
+        bubble = ChatBubble(text, is_user, timestamp)
         avatar = AvatarLabel(self._user_avatar if is_user else self._arona_avatar)
 
         row = QHBoxLayout()

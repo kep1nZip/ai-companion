@@ -68,6 +68,23 @@ with mock.patch.object(W, "AvatarWorker", mock.MagicMock()), \
     check("mic kembali normal", win._mic_button.objectName() == "micButton")
     win._apply_avatar_status("Ready")
     check("status avatar berwarna (pill OK)", win._avatar_status_label.objectName() == "statusPillOk")
+    # --- Timestamp di bawah bubble chat ---
+    import re
+    from datetime import datetime
+    from PySide6.QtWidgets import QLabel
+    win._on_navigate("chat"); app.processEvents()
+    area = win._chat_area
+    before = datetime.now().strftime("%H:%M")
+    area.add_message("pesan teacher", is_user=True)
+    after = datetime.now().strftime("%H:%M")
+    area.add_message("balasan arona", is_user=False, timestamp=datetime(2026, 10, 16, 9, 5, 7))
+    app.processEvents()
+    times = [l for l in area.findChildren(QLabel) if l.objectName() == "bubbleTime"]
+    check("tiap bubble punya label jam", len(times) >= 2)
+    check("format jam HH:MM", all(re.fullmatch(r"\d{2}:\d{2}", l.text()) for l in times))
+    user_time = next(l for l in times if l.parent().objectName() == "userBubble")
+    check("default = waktu saat pesan ditambahkan", user_time.text() in (before, after))
+    check("timestamp eksplisit dipakai (09:05) + tooltip tanggal", any(l.text() == "09:05" and l.toolTip() == "16/10/2026 09:05:07" for l in times))
     win.close()
 
 failed = 0

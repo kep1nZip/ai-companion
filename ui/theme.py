@@ -212,6 +212,18 @@ QFrame#userBubble QLabel {
     background: transparent;
 }
 
+/* Timestamp kecil di bawah teks bubble. Selector lebih spesifik dari
+   "QFrame#...Bubble QLabel" di atas supaya ukuran/warnanya tidak tertimpa. */
+QFrame#userBubble QLabel#bubbleTime {
+    color: rgba(6, 18, 31, 150);
+    font-size: 10px;
+}
+
+QFrame#aronaBubble QLabel#bubbleTime {
+    color: @TEXT_DIM@;
+    font-size: 10px;
+}
+
 QFrame#aronaBubble {
     background-color: @SURFACE@;
     border: 1px solid @BORDER@;
