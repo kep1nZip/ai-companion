@@ -13,6 +13,7 @@ from config.settings import (
     LOCAL_PROVIDER_BASE_URL,
     LOCAL_PROVIDER_MODEL_NAME,
     LOCAL_PROVIDER_MAX_TOKENS,
+    LOCAL_PROVIDER_TIMEOUT,
 )
 from config.constants import MODEL_NAME
 from config.logger import logger
@@ -60,6 +61,7 @@ def build_language_provider() -> Tuple[Optional[LanguageModelProvider], str]:
             model_name=LOCAL_PROVIDER_MODEL_NAME,
             base_url=LOCAL_PROVIDER_BASE_URL,
             max_tokens=LOCAL_PROVIDER_MAX_TOKENS,
+            timeout=LOCAL_PROVIDER_TIMEOUT,
         )
         logger.info("AI Provider: LOCAL ({} @ {})", LOCAL_PROVIDER_MODEL_NAME, LOCAL_PROVIDER_BASE_URL)
         return provider, LOCAL_PROVIDER_MODEL_NAME
@@ -81,6 +83,7 @@ def build_memory_provider() -> Tuple[Optional[LanguageModelProvider], str]:
             temperature=0.0,
             frequency_penalty=0.0,
             presence_penalty=0.0,
+            timeout=LOCAL_PROVIDER_TIMEOUT,
         )
         logger.info(
             "Memory Extraction Provider: LOCAL ({} @ {})", LOCAL_PROVIDER_MODEL_NAME, LOCAL_PROVIDER_BASE_URL

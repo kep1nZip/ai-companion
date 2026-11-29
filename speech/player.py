@@ -18,3 +18,11 @@ class AudioPlayer:
         sd.play(audio, samplerate=samplerate)
         sd.wait()
         logger.info("Playback completed.")
+
+    def stop(self) -> None:
+        """Hentikan playback yang sedang berjalan (aman dipanggil dari thread
+        lain; `sd.wait()` di `play()` ikut kembali). Tidak error bila idle."""
+        try:
+            sd.stop()
+        except Exception as e:
+            logger.warning("AudioPlayer.stop gagal: {}", e)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -91,6 +92,15 @@ class RateLimitError(Exception):
 
 class CompanionError(Exception):
     """Error umum lain dari Gemini API."""
+
+
+# v3.10 — memory "cara memanggil Teacher". Kata kerja panggilan SAJA (bukan
+# sembarang memory nama), supaya "Nama Teacher adalah Kepin" tanpa permintaan
+# panggilan tidak ikut ter-pin.
+_ADDRESS_MEMORY_PATTERN = re.compile(
+    r"\b(?:dipanggil|panggil|memanggil|panggilan|sebutan|disapa|called|nickname)\b", re.IGNORECASE
+)
+_ADDRESS_MEMORY_CATEGORIES = ("identity", "preference")
 
 
 def _format_memories(memories: list[Memory], now: Optional[datetime] = None) -> str:
@@ -1153,6 +1163,40 @@ class Companion:
             logger.warning("Gagal hitung relevant_memory_count untuk Initiative: {}", e)
             return 0
 
+    def _with_address_memory(self, memories: list[Memory]) -> list[Memory]:
+        """v3.10 — pin SATU memory "cara memanggil Teacher" (yang paling baru
+        di-update) ke teks memory yang dikirim.
+
+        Bug terreproduksi: Teacher sudah menyimpan "dipanggil Kepin-sensei,
+        bukan Teacher", tapi retrieval keyword/recency sering tidak membawanya
+        (mis. "bantu aku debug LeadEstate", "halo arona") sehingga Arona tetap
+        menyapa "Teacher". Ini fakta tentang CARA MENYAPA yang berlaku di
+        SETIAP turn, bukan fakta topikal yang boleh bersaing di ranking.
+
+        Aturan sempit & deterministik (tanpa LLM/skor/DB baru): memory aktif
+        kategori identity/preference yang mengandung kata kerja panggilan;
+        yang `updated_at`-nya paling baru menang (koreksi terbaru mengalahkan
+        yang lama). Ditaruh paling atas, TOTAL tetap <= budget
+        `EPHEMERAL_CONTEXT_MEMORY_LIMIT` (yang terbawah tersingkir, bukan
+        menambah). Daftar `memories` asli TIDAK dimodifikasi — logika
+        ambiguity/anchor di `_build_contents` tetap memakai hasil retrieval
+        murni. Gagal apa pun -> kembalikan `memories` apa adanya."""
+        try:
+            candidates = [
+                m for m in self._memory_manager.load_memories(limit=500)
+                if m.category in _ADDRESS_MEMORY_CATEGORIES
+                and not m.content.startswith("__ARONA_")
+                and _ADDRESS_MEMORY_PATTERN.search(m.content)
+            ]
+            if not candidates:
+                return memories
+            pinned = max(candidates, key=lambda m: (m.updated_at, m.id))
+            rest = [m for m in memories if m.id != pinned.id]
+            return [pinned] + rest[: max(EPHEMERAL_CONTEXT_MEMORY_LIMIT - 1, 0)]
+        except Exception as e:
+            logger.warning("Gagal pin memory cara memanggil Teacher: {}", e)
+            return memories
+
     def _relevant_memories_for_autonomous(self, vision_context: Optional[VisionContext]) -> list[Memory]:
         """v3.0 Phase 7 — dipakai `_build_autonomous_contents()` untuk isi
         KONTEN respons otonom, reuse QUERY yang SAMA PERSIS (`_vision_query_
@@ -1279,7 +1323,7 @@ class Companion:
             memories = self._timed(
                 "memory_query", lambda: self._select_relevant_memories(user_input, vision_context)
             )
-            memory_text = _format_memories(memories, now=datetime.now(timezone.utc))
+            memory_text = _format_memories(self._with_address_memory(memories), now=datetime.now(timezone.utc))
             # v3.9 Phase 1 (Adaptive Context Budget) — dicache MURNI untuk
             # `get_context_debug_snapshot()` bisa melaporkan ukuran memory
             # context yang SUNGGUHAN terkirim di turn TERAKHIR (sebelum
@@ -1916,7 +1960,7 @@ class Companion:
             # membawa memory soal Game X juga, bukan memory acak yang baru
             # diubah. Bonus: otomatis ikut ter-filter marker (sebelumnya tidak).
             memories = self._timed("memory_query", lambda: self._relevant_memories_for_autonomous(vision_context))
-            memory_text = _format_memories(memories, now=datetime.now(timezone.utc))
+            memory_text = _format_memories(self._with_address_memory(memories), now=datetime.now(timezone.utc))
         except Exception as e:
             logger.warning("Gagal memuat memori (autonomous), lanjut tanpa memori: {}", e)
             memory_text = ""

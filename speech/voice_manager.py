@@ -36,6 +36,7 @@ class VoiceManager:
         voice_name: str = "Kore",
         on_state_change: Optional[Callable[[VoiceState], None]] = None,
         on_audio_ready: Optional[Callable[[bytes, int], None]] = None,   # BARU
+        speech_enabled: bool = True,
     ):
         self._companion = companion
         self._recorder = Recorder()
@@ -45,10 +46,25 @@ class VoiceManager:
         self._state = VoiceState.IDLE
         self._on_state_change = on_state_change
         self._on_audio_ready = on_audio_ready   # BARU — VoiceManager TIDAK TAHU ini lip sync atau apa
+        # Mute suara bicara Arona. Hanya mematikan OUTPUT suara (TTS+playback);
+        # teks chat, STT/mic, avatar reaction, dan Companion tidak terpengaruh.
+        self._speech_enabled = speech_enabled
 
     @property
     def state(self) -> VoiceState:
         return self._state
+
+    @property
+    def speech_enabled(self) -> bool:
+        return self._speech_enabled
+
+    def set_speech_enabled(self, enabled: bool) -> None:
+        """Nyalakan/matikan suara bicara Arona. Saat dimatikan, playback yang
+        sedang berjalan langsung dihentikan."""
+        self._speech_enabled = bool(enabled)
+        logger.info("Speech output -> {}", "ON" if self._speech_enabled else "OFF (muted)")
+        if not self._speech_enabled:
+            self._player.stop()
 
     def set_state_listener(self, callback: Callable[[VoiceState], None]) -> None:
         self._on_state_change = callback
@@ -109,11 +125,20 @@ class VoiceManager:
         self._speak(text)
 
     def _speak(self, text: str) -> None:
+        if not self._speech_enabled:
+            # Muted: lewati TTS (hemat kuota API) + playback. State dikembalikan
+            # ke IDLE supaya alur voice (THINKING -> IDLE) dan GUI tidak menggantung.
+            logger.info("Speech dimatikan — melewati TTS/playback.")
+            self._set_state(VoiceState.IDLE)
+            return
         self._set_state(VoiceState.SPEAKING)
         try:
             pcm = self._tts.synthesize(text)
             if pcm is None:
                 logger.info("Melewati playback — tidak ada teks yang terucapkan.")
+            elif not self._speech_enabled:
+                # Di-mute SELAMA sintesis berjalan -> jangan putar hasilnya.
+                logger.info("Speech dimatikan saat sintesis — playback dilewati.")
             else:
                 if self._on_audio_ready:
                     try:

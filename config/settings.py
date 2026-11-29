@@ -50,6 +50,23 @@ AI_PROVIDER = os.getenv("AI_PROVIDER", "local").strip().lower()
 LOCAL_PROVIDER_BASE_URL = os.getenv("LOCAL_PROVIDER_BASE_URL", "http://localhost:1234/v1")
 LOCAL_PROVIDER_MODEL_NAME = os.getenv("LOCAL_PROVIDER_MODEL_NAME", "qwen3-vl-8b")
 
+# Timeout (detik) menunggu respons Local. Request non-streaming: tidak ada
+# byte yang kembali sampai SELURUH jawaban selesai, jadi jawaban panjang di
+# server yang sedang lambat (mis. log LM Studio 2026-10-16: 2.87 t/s saat
+# chat+memory+vision berbagi satu server) bisa melewati 120 detik. Atur lewat
+# .env (mis. LOCAL_PROVIDER_TIMEOUT=300). Nilai tak valid/<=0 -> 120.
+try:
+    LOCAL_PROVIDER_TIMEOUT = float(os.getenv("LOCAL_PROVIDER_TIMEOUT", "120"))
+    if LOCAL_PROVIDER_TIMEOUT <= 0:
+        LOCAL_PROVIDER_TIMEOUT = 120.0
+except ValueError:
+    LOCAL_PROVIDER_TIMEOUT = 120.0
+
+# Suara bicara Arona (TTS) menyala/mati. Diubah lewat tombol 🔊/🔇 di Chat
+# (disimpan ke .env oleh SettingsService.save_speech_enabled). Default: nyala.
+# Nilai "0/false/no/off" = mati; selain itu nyala.
+SPEECH_ENABLED = os.getenv("ARONA_SPEECH_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
 # Batas jumlah token yang boleh di-generate Local untuk CHAT UTAMA. Sebelumnya
 # TIDAK ADA batas: saat model 8B jatuh ke loop pengulangan (log LM Studio
 # 2026-10-16: 2.629 token berulang), generasi jalan terus sampai timeout 120s
