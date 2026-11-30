@@ -623,6 +623,13 @@ class MainWindow(QMainWindow):
         dengan urutan `closeEvent()` sebelum v3.1 — nol perubahan urutan/
         logic, murni dipindah ke method sendiri."""
         self._autonomous_timer.stop()  # <-- v1.8: hentikan timer pengecekan otonom
+        # v4.1: batas sesi — catat episode (dibatasi CROSS_SESSION_SUMMARY_
+        # TIMEOUT_SECONDS; LLM offline -> ringkasan deterministik seketika).
+        # Dipakai bersama oleh tutup normal & restart karena lewat method ini.
+        try:
+            self._companion.finalize_session()
+        except Exception as e:  # noqa: BLE001 — penutupan tidak boleh gagal karena ini
+            logger.warning("Finalisasi sesi saat menutup gagal: {}", e)
         self._avatar_worker.stop_avatar()  # <-- Menghentikan worker avatar sebelum keluar
         # v1.5.2 spec §34/§48: scheduler Auto Vision (kalau sedang jalan)
         # TIDAK BOLEH bertahan setelah aplikasi ditutup — shutdown() men-stop

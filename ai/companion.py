@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from contextlib import nullcontext
@@ -51,13 +52,18 @@ from ai.response_calibration import build_response_calibration, ResponseCalibrat
 from ai.conversation_feedback import build_conversation_feedback, ConversationFeedback
 from ai.memory_worker import MemoryExtractionWorker, MemoryWorkerStatus
 from ai.context_builder import ContextBuilder, categorize_continuity
-from database.memory_manager import MemoryManager, Memory
+from database.memory_manager import MemoryManager, Memory, SessionEpisode
 from behavior.behavior_engine import BehaviorEngine
 from behavior.behavior_state import BehaviorState, DEFAULT_BEHAVIOR_STATE
 from vision.vision import Vision
 from vision.vision_context import VisionContext
-from config.settings import GEMINI_API_KEY, CONVERSATION_HISTORY_MAX_MESSAGES
-from config.constants import MODEL_NAME, EPHEMERAL_CONTEXT_MEMORY_LIMIT, MEMORY_CANDIDATE_POOL_LIMIT, ROUTINE_TIMEZONE
+from config.settings import GEMINI_API_KEY, CONVERSATION_HISTORY_MAX_MESSAGES, CROSS_SESSION_ENABLED
+from config.constants import (
+    MODEL_NAME, EPHEMERAL_CONTEXT_MEMORY_LIMIT, MEMORY_CANDIDATE_POOL_LIMIT, ROUTINE_TIMEZONE,
+    CROSS_SESSION_EPISODE_LIMIT, CROSS_SESSION_EPISODE_TTL_DAYS, CROSS_SESSION_MIN_MESSAGES,
+    CROSS_SESSION_SUMMARY_TIMEOUT_SECONDS, CROSS_SESSION_INJECT_MAX_HISTORY_MESSAGES,
+)
+from ai.episode_memory import EpisodeContext, summarize_session
 from config.logger import logger
 
 from routine.routine import Routine
@@ -208,6 +214,13 @@ class Companion:
     Behavior Engine, Vision, Routine, Initiative — SEMUA opsional/read-only dari
     sisi Companion, Companion tetap cuma orchestrator."""
 
+    # v4.1 — default tingkat-kelas supaya instance yang dibuat tanpa
+    # __init__ (harness tes `Companion.__new__`) tetap aman; __init__ menimpa.
+    _cross_session_enabled: bool = CROSS_SESSION_ENABLED
+    _memory_provider: Optional[LanguageModelProvider] = None
+    _episode_watermark: int = 0
+    _last_episode_context: Optional[list[EpisodeContext]] = None
+
     def __init__(
         self,
         vision: Optional[Vision] = None,
@@ -307,14 +320,20 @@ class Companion:
         # (deterministic — v2.2 §13 "factuality + conservative extraction",
         # SAMA PERSIS dengan config yang dipakai `google.genai.Client`
         # langsung di v2.1, cuma sekarang lewat GeminiProvider).
-        self._memory_extractor = MemoryExtractor(
-            provider=memory_provider or GeminiProvider(
-                api_key=GEMINI_API_KEY,
-                model_name=MODEL_NAME,
-                system_prompt=EXTRACTION_SYSTEM_PROMPT,
-                temperature=0.0,
-            )
+        resolved_memory_provider = memory_provider or GeminiProvider(
+            api_key=GEMINI_API_KEY,
+            model_name=MODEL_NAME,
+            system_prompt=EXTRACTION_SYSTEM_PROMPT,
+            temperature=0.0,
         )
+        self._memory_extractor = MemoryExtractor(provider=resolved_memory_provider)
+        # v4.1 — provider yang SAMA dipakai untuk meringkas episode di batas
+        # sesi (BUKAN per giliran). Tidak ada provider/LLM baru.
+        self._memory_provider = resolved_memory_provider
+        self._cross_session_enabled = CROSS_SESSION_ENABLED
+        self._episode_watermark = 0
+        self._episode_threads: list[threading.Thread] = []
+        self._last_episode_context = None
         # v2.1 — Async Memory Extraction: MemoryExtractor & MemoryManager
         # TIDAK berubah sama sekali (v2.1 Rule 2/3) — cuma DIPANGGIL secara
         # berbeda sekarang, lewat worker background ini alih-alih inline di
@@ -589,8 +608,97 @@ class Companion:
         return self._conversation.get_history()
 
     def clear_history(self) -> None:
+        # v4.1 — /clear = batas sesi: segmen yang belum difinalisasi dicatat
+        # jadi episode (di thread latar, tidak menahan GUI), lalu riwayat
+        # dibersihkan dan watermark direset untuk segmen berikutnya.
+        try:
+            self.finalize_session(blocking=False)
+        except Exception as e:  # noqa: BLE001 — /clear tidak boleh gagal karena episode
+            logger.warning("Finalisasi sesi saat clear gagal, clear tetap dilanjutkan: {}", e)
         self._conversation.clear()
+        self._episode_watermark = 0
         logger.info("Conversation history cleared.")
+
+    # ---------- Session Episodes (v4.1) ----------
+
+    def finalize_session(self, blocking: bool = True) -> Optional[SessionEpisode]:
+        """v4.1 — Catat segmen percakapan yang BELUM difinalisasi sebagai satu
+        episode. Hanya dipanggil di batas sesi (tutup aplikasi, /clear), TIDAK
+        PERNAH di dalam giliran chat. Idempoten: watermark (`_episode_watermark`)
+        ditandai SEBELUM peringkasan, jadi panggilan kedua pada segmen yang
+        sama tidak menyimpan apa pun. Segmen < CROSS_SESSION_MIN_MESSAGES
+        pesan (atau tanpa pesan Teacher) dilewati. Peringkasan dibatasi
+        CROSS_SESSION_SUMMARY_TIMEOUT_SECONDS dan jatuh ke ringkasan
+        deterministik bila LLM offline/lambat/tak valid.
+
+        blocking=True : selesai (episode tersimpan) sebelum return; juga
+                        menunggu (terbatas) finalisasi latar yang tertunda.
+        blocking=False: peringkasan+simpan berjalan di thread daemon; return None.
+        Mengembalikan SessionEpisode yang tersimpan (blocking) atau None."""
+        if not self._cross_session_enabled:
+            return None
+
+        threads = getattr(self, "_episode_threads", None)
+        if threads is None:
+            threads = self._episode_threads = []
+        if blocking:
+            for t in list(threads):
+                t.join(timeout=CROSS_SESSION_SUMMARY_TIMEOUT_SECONDS)
+        threads[:] = [t for t in threads if t.is_alive()]
+
+        history = self._conversation.get_history()
+        start = min(self._episode_watermark, len(history))
+        messages = [
+            (content.role, (content.parts[0].text or "") if content.parts else "")
+            for content in history[start:]
+        ]
+        if len(messages) < CROSS_SESSION_MIN_MESSAGES or not any(
+            role == "user" and text.strip() for role, text in messages
+        ):
+            logger.info("Finalisasi sesi dilewati: segmen terlalu pendek ({} pesan).", len(messages))
+            return None
+
+        self._episode_watermark = len(history)  # idempoten: tandai SEBELUM meringkas
+
+        if blocking:
+            return self._summarize_and_store_episode(messages)
+
+        worker = threading.Thread(
+            target=self._summarize_and_store_episode, args=(messages,), name="episode-finalize", daemon=True
+        )
+        threads.append(worker)
+        worker.start()
+        return None
+
+    def _summarize_and_store_episode(self, messages: list[tuple[str, str]]) -> Optional[SessionEpisode]:
+        summary, topics, source = summarize_session(
+            self._memory_provider, messages, CROSS_SESSION_SUMMARY_TIMEOUT_SECONDS
+        )
+        try:
+            episode = self._memory_manager.save_session_episode(summary, topics, len(messages))
+        except Exception as e:  # noqa: BLE001 — kegagalan disk tidak boleh menahan penutupan
+            logger.error("Gagal menyimpan episode sesi: {}", e)
+            return None
+        logger.info("Episode sesi disimpan (sumber={}, {} pesan).", source, len(messages))
+        return episode
+
+    def _load_recent_episodes(self, history_length: int) -> list[EpisodeContext]:
+        """v4.1 — Episode terbaru yang masih segar untuk disuntik ke konteks:
+        maks CROSS_SESSION_EPISODE_LIMIT, umur <= CROSS_SESSION_EPISODE_TTL_DAYS,
+        terbaru dulu. HANYA dimuat saat sesi berjalan masih pendek
+        (`history_length` <= CROSS_SESSION_INJECT_MAX_HISTORY_MESSAGES); sesi
+        panjang sudah punya konteksnya sendiri. Read-only, deterministik,
+        tanpa percabangan per-provider. Gagal -> daftar kosong."""
+        if not self._cross_session_enabled or history_length > CROSS_SESSION_INJECT_MAX_HISTORY_MESSAGES:
+            return []
+        try:
+            episodes = self._memory_manager.get_recent_session_episodes(
+                limit=CROSS_SESSION_EPISODE_LIMIT, ttl_days=CROSS_SESSION_EPISODE_TTL_DAYS
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Gagal memuat episode sesi sebelumnya, lanjut tanpa itu: {}", e)
+            return []
+        return [EpisodeContext(e.summary, e.topics, e.turn_count, e.created_at) for e in episodes]
 
     def get_context_debug_snapshot(self) -> dict:
         """v2.6 Phase 10 (Observability) — READ-ONLY, murni untuk Developer
@@ -667,6 +775,7 @@ class Companion:
                 vision_context=vision_context,
                 temporal_signals=self._last_temporal_signals,
                 response_calibration=self._last_response_calibration,
+                episode_context=self._last_episode_context,
             )
             ephemeral_context_characters = sum(section_sizes.values())
         except Exception as e:
@@ -1361,6 +1470,10 @@ class Companion:
         )
         self._last_response_calibration = response_calibration
 
+        # v4.1 — kontinuitas lintas-sesi (read-only; kosong bila tak ada/kedaluwarsa).
+        episode_context = self._load_recent_episodes(len(history))
+        self._last_episode_context = episode_context
+
         try:
             ephemeral_text = self._context_builder.build(
                 behavior_state,
@@ -1369,6 +1482,7 @@ class Companion:
                 decision_result=decision_result,
                 temporal_signals=temporal_signals,
                 response_calibration=response_calibration,
+                episode_context=episode_context,
             )
             contents.append(
                 types.Content(

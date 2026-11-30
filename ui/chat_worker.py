@@ -50,18 +50,18 @@ class ChatWorker(QThread):
 
         except RateLimitError:
             self.error_occurred.emit(
-                "(Dark Blue Dripping Halo) Maaf Teacher, Arona sedang lelah karena "
+                "(Dark Blue Dripping Halo) Maaf, Arona sedang lelah karena "
                 "terlalu banyak berpikir... Tolong tunggu sebentar lagi ya...",
                 True,
             )
 
         except CompanionError as e:
             self.error_occurred.emit(
-                f"(Eh?) Ada masalah sistem, Teacher... Error: {e}", False
+                f"(Eh?) Maaf, terjadi gangguan saat memproses pesan... Error: {e}", False
             )
 
         except Exception as e:  # noqa: BLE001 — jaring pengaman: input GUI tidak boleh macet
             logger.exception("ChatWorker: error tak terduga saat streaming: {}", e)
             self.error_occurred.emit(
-                f"(Eh?) Ada masalah sistem, Teacher... Error: {e}", False
+                f"(Eh?) Maaf, terjadi gangguan saat memproses pesan... Error: {e}", False
             )

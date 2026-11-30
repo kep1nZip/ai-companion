@@ -5,8 +5,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+import json
+from typing import Iterator, Optional
 
+from config.constants import CROSS_SESSION_EPISODE_RETENTION_MAX_ROWS
 from config.logger import logger
 
 DB_PATH = Path(__file__).resolve().parent / "memory.db"
@@ -42,6 +44,18 @@ class Memory:
     # otomatis jadi "active" lewat migration kolom di _ensure_schema() di
     # bawah — TIDAK PERNAH otomatis di-supersede oleh migration ini sendiri.
     status: str = STATUS_ACTIVE
+
+
+@dataclass(frozen=True)
+class SessionEpisode:
+    """v4.1 — satu catatan ringkas sesi (Episode Memory). Disimpan di tabel
+    TERPISAH `session_episodes`; BUKAN memory atomik dan tidak pernah muncul
+    di `load_memories()`/`search_memory()`/Memory GUI."""
+    id: int
+    summary: str
+    topics: tuple[str, ...]
+    turn_count: int  # jumlah pesan (user+assistant) pada segmen yang diringkas
+    created_at: str  # ISO 8601 UTC, saat sesi difinalisasi
 
 
 class MemoryManager:
@@ -132,6 +146,21 @@ class MemoryManager:
 
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_status ON memories(status)"
+            )
+
+            # v4.1 — Episode Memory: tabel BARU yang sepenuhnya terpisah dari
+            # `memories`. ADITIF: hanya CREATE TABLE IF NOT EXISTS — tidak ada
+            # ALTER/UPDATE/DELETE terhadap `memories`, tidak ada migrasi baris.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS session_episodes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    summary TEXT NOT NULL,
+                    topics TEXT NOT NULL,
+                    turn_count INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
             )
 
     def save_memory(self, category: str, content: str) -> Memory:
@@ -314,6 +343,79 @@ class MemoryManager:
         with self._connect() as conn:
             conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
         logger.info("Memory dihapus: id={}", memory_id)
+
+    # ---------- Session Episodes (v4.1) ----------
+
+    @staticmethod
+    def _row_to_episode(row: sqlite3.Row) -> SessionEpisode:
+        try:
+            topics = tuple(str(t) for t in json.loads(row["topics"]))
+        except (TypeError, ValueError):
+            topics = ()
+        return SessionEpisode(row["id"], row["summary"], topics, row["turn_count"], row["created_at"])
+
+    def save_session_episode(
+        self,
+        summary: str,
+        topics: list[str] | tuple[str, ...],
+        turn_count: int,
+        created_at: Optional[str] = None,
+    ) -> SessionEpisode:
+        """Simpan satu episode lalu pangkas tabel episode ke
+        CROSS_SESSION_EPISODE_RETENTION_MAX_ROWS terbaru. Hanya menyentuh
+        `session_episodes`."""
+        created = created_at or datetime.now(timezone.utc).isoformat()
+        topics_json = json.dumps(list(topics), ensure_ascii=False)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO session_episodes (summary, topics, turn_count, created_at) VALUES (?, ?, ?, ?)",
+                (summary, topics_json, turn_count, created),
+            )
+            episode_id = cursor.lastrowid
+            conn.execute(
+                "DELETE FROM session_episodes WHERE id NOT IN "
+                "(SELECT id FROM session_episodes ORDER BY id DESC LIMIT ?)",
+                (CROSS_SESSION_EPISODE_RETENTION_MAX_ROWS,),
+            )
+        return SessionEpisode(episode_id, summary, tuple(topics), turn_count, created)
+
+    def get_recent_session_episodes(
+        self, limit: int, ttl_days: float, now: Optional[datetime] = None
+    ) -> list[SessionEpisode]:
+        """Episode terbaru-dulu yang umurnya <= `ttl_days`, maksimal `limit`.
+        READ-ONLY: episode kedaluwarsa tidak dihapus di sini (retensi diatur
+        `save_session_episode`); baris dengan created_at tidak valid dilewati."""
+        if limit <= 0:
+            return []
+        current = now or datetime.now(timezone.utc)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, summary, topics, turn_count, created_at FROM session_episodes "
+                "ORDER BY id DESC LIMIT ?",
+                (CROSS_SESSION_EPISODE_RETENTION_MAX_ROWS,),
+            ).fetchall()
+        fresh: list[SessionEpisode] = []
+        for row in rows:
+            try:
+                created = datetime.fromisoformat(row["created_at"])
+            except (TypeError, ValueError):
+                continue
+            if created.tzinfo is None:
+                continue
+            if (current - created).total_seconds() > ttl_days * 86400:
+                continue
+            fresh.append(self._row_to_episode(row))
+            if len(fresh) >= limit:
+                break
+        return fresh
+
+    def count_session_episodes(self) -> int:
+        with self._connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM session_episodes").fetchone()[0]
+
+    def clear_session_episodes(self) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM session_episodes")
 
     def clear_all(self) -> None:
         with self._connect() as conn:

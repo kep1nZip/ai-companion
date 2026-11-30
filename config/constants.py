@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -32,6 +32,27 @@ LOCAL_STREAM_POOL_TIMEOUT_SECONDS = 10.0
 # dibanjiri setLayout/setText. Flush dilakukan saat potongan datang (bukan
 # timer) dan sisa buffer selalu di-flush di akhir stream.
 STREAM_UI_FLUSH_INTERVAL_SECONDS = 0.05
+
+# v4.1 — Cross-Session Continuity & Episode Memory. Semua batas di sini
+# (jumlah episode, TTL, panjang karakter, timeout) ditetapkan spec v4.1 §7;
+# TIDAK diukur/di-tuning di mesin Teacher.
+CROSS_SESSION_EPISODE_LIMIT = 2            # maks episode yang disuntik ke konteks
+CROSS_SESSION_EPISODE_TTL_DAYS = 7         # episode lebih tua dari ini tidak disuntik
+CROSS_SESSION_MIN_MESSAGES = 4             # sesi < 4 pesan (<2 pertukaran) tidak dicatat
+CROSS_SESSION_EPISODE_MAX_CHARS = 600      # batas karakter ringkasan per episode
+CROSS_SESSION_SUMMARY_TIMEOUT_SECONDS = 8.0  # batas tunggu LLM saat finalisasi sesi
+# Pilihan implementasi (BUKAN angka spec): episode hanya disuntik saat sesi
+# berjalan masih pendek (riwayat <= nilai ini, termasuk pesan Teacher yang
+# sedang diproses). Sesi panjang sudah punya konteks sendiri di Conversation;
+# menyuntik ringkasan lama di sana hanya memboroskan token (v3.9 budget).
+CROSS_SESSION_INJECT_MAX_HISTORY_MESSAGES = 6
+# Batas retensi baris di tabel session_episodes (hanya tabel itu): yang
+# terbaru dipertahankan, sisanya dihapus saat menyimpan episode baru.
+CROSS_SESSION_EPISODE_RETENTION_MAX_ROWS = 50
+# Batas ukuran prompt ringkasan (konteks Local hanya 8.192 token per slot).
+CROSS_SESSION_PROMPT_MAX_MESSAGES = 12
+CROSS_SESSION_PROMPT_MESSAGE_MAX_CHARS = 300
+CROSS_SESSION_MAX_TOPICS = 5
 
 LOG_DIR = "logs"
 LOG_FILE = "app.log"

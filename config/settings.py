@@ -73,6 +73,11 @@ SPEECH_ENABLED = os.getenv("ARONA_SPEECH_ENABLED", "true").strip().lower() not i
 # (yang hanya membisukan suara). Default: nyala. "0/false/no/off" = mati.
 INITIATIVE_ENABLED = os.getenv("ARONA_INITIATIVE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 
+# v4.1 — Cross-Session Continuity (episode memory) menyala/mati. Default:
+# nyala. "0/false/no/off" = mati: tidak ada episode yang dicatat maupun
+# disuntik ke konteks (tabel session_episodes tetap ada tapi tidak disentuh).
+CROSS_SESSION_ENABLED = os.getenv("ARONA_CROSS_SESSION_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
 # Batas jumlah token yang boleh di-generate Local untuk CHAT UTAMA. Sebelumnya
 # TIDAK ADA batas: saat model 8B jatuh ke loop pengulangan (log LM Studio
 # 2026-10-16: 2.629 token berulang), generasi jalan terus sampai timeout 120s

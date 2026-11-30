@@ -331,7 +331,8 @@ with tempfile.TemporaryDirectory() as tmp:
 # ---------------- T13 invariants
 from config import settings as S, constants as K
 check("T13 CONVERSATION_HISTORY_MAX_MESSAGES tetap None (default)", S.CONVERSATION_HISTORY_MAX_MESSAGES is None)
-check("T13 VERSION = 4.0.0", K.VERSION == "4.0.0")
+# v4.1: VERSION naik ke 4.1.0 (spec v4.1 §7); invarian v4.0 = sudah >= 4.0.0 (seri 4.x).
+check("T13 VERSION >= 4.0.0 (seri 4.x)", tuple(int(x) for x in K.VERSION.split(".")[:2]) >= (4, 0))
 real_db = ROOT / "database" / "memory.db"
 if real_db.exists():
     import sqlite3
@@ -339,7 +340,9 @@ if real_db.exists():
         fresh = os.path.join(t2, "f.db"); MemoryManager(db_path=fresh)
         def schema(path, uri=False):
             con = sqlite3.connect(path, uri=uri)
-            try: return sorted((r[0], r[1]) for r in con.execute("select type,name from sqlite_master where name not like 'sqlite_%'"))
+            # v4.1: tabel aditif `session_episodes` (dan indeksnya) dikecualikan —
+            # invarian v4.0 yang dijaga = skema `memories` + indeksnya tidak berubah.
+            try: return sorted((r[0], r[1]) for r in con.execute("select type,name from sqlite_master where name not like 'sqlite_%' and name not like '%session_episodes%'"))
             finally: con.close()
         check("T13 skema memory.db asli = skema yang dibuat MemoryManager (tidak berubah)",
               schema(f"file:{real_db.as_posix()}?mode=ro", uri=True) == schema(fresh))
@@ -347,9 +350,12 @@ else:
     skip("T13 skema memory.db asli", "database/memory.db tidak ada di mesin ini")
 
 # ---------------- T11 (bagian config + persistence)
+# Hermetik: config/settings.py memakai load_dotenv(override=True), jadi .env mesin (mis. Teacher
+# sudah menekan 🔕 -> ARONA_INITIATIVE_ENABLED=false) akan menimpa env tes. Subproses di bawah
+# mematikan load_dotenv supaya yang diuji murni parsing default/nilai env.
 def env_run(extra):
     env = {k: v for k, v in os.environ.items() if k != "ARONA_INITIATIVE_ENABLED"}; env.update(extra); env["GEMINI_API_KEY"] = "x"
-    r = subprocess.run([sys.executable, "-c", "import config.settings as s; print(s.INITIATIVE_ENABLED)"], cwd=ROOT, env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-c", "import dotenv; dotenv.load_dotenv = lambda *a, **k: False; import config.settings as s; print(s.INITIATIVE_ENABLED)"], cwd=ROOT, env=env, capture_output=True, text=True)
     return r.stdout.strip()
 check("T11 default ARONA_INITIATIVE_ENABLED -> True", env_run({}) == "True")
 check("T11 'false'/'0'/'off' -> False", all(env_run({"ARONA_INITIATIVE_ENABLED": v}) == "False" for v in ("false", "0", "off")))
@@ -419,7 +425,10 @@ with mock.patch.object(W, "AvatarWorker", mock.MagicMock()), \
     vision = Vision(screen_capture=mock.MagicMock(), image_analyzer=mock.MagicMock(), default_ttl=60, provider_name="local", model_name="m")
     comp = Companion(vision=vision, performance_tracker=perf, provider=mock.MagicMock(), memory_provider=mock.MagicMock(),
                      ai_model_name="mock", memory_model_name="mock")
-    win = W.MainWindow(comp, vision, perf); win.resize(900, 600); win.show(); app.processEvents()
+    # Hermetik: nilai awal tombol inisiatif tidak boleh bergantung pada .env mesin.
+    with mock.patch.object(W, "INITIATIVE_ENABLED", True):
+        win = W.MainWindow(comp, vision, perf)
+    win.resize(900, 600); win.show(); app.processEvents()
     win._on_navigate("chat")
     bubbles = lambda: [f for f in win._chat_area.findChildren(QFrame) if f.objectName() == "aronaBubble"]
     vm = win._voice_manager

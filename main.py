@@ -56,6 +56,7 @@ def main() -> None:
                 # v2.1: pastikan worker Memory Extraction background
                 # (ai/memory_worker.py) tidak bertahan setelah CLI keluar —
                 # sama seperti ui/window.py closeEvent, tapi untuk jalur CLI.
+                companion.finalize_session()  # v4.1: catat episode sesi (CLI)
                 companion.shutdown()
                 break
 

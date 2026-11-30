@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -11,7 +11,9 @@ from routine.routine_event import RoutineEvent
 
 from initiative.initiative_decision import DecisionResult
 
-from ai.temporal_signals import TemporalSignals
+from ai.temporal_signals import TemporalSignals, format_memory_age
+from ai.episode_memory import EpisodeContext
+from config.constants import CROSS_SESSION_EPISODE_MAX_CHARS
 from ai.response_calibration import ResponseCalibration
 from ai.conversation_feedback import ConversationFeedback
 
@@ -95,10 +97,15 @@ class ContextBuilder:
         decision_result: Optional[DecisionResult] = None,
         temporal_signals: Optional[TemporalSignals] = None,
         response_calibration: Optional[ResponseCalibration] = None,
+        episode_context: Optional[list[EpisodeContext]] = None,
     ) -> str:
         sections = [
             self._format_time(),
             self._format_continuity(behavior_state),
+            # v4.1 — Previous Session Continuity: HANYA muncul bila ada episode
+            # (list kosong/None -> "" -> tersaring di bawah, output identik
+            # dengan sebelum v4.1). Formatting saja; Companion yang memuat.
+            self._format_episodes(episode_context),
             self._format_emotion(behavior_state),
             self._format_relationship(behavior_state),
             self._format_internal(behavior_state),
@@ -180,6 +187,34 @@ class ContextBuilder:
             f"kalau memang masih relevan."
         )
 
+    def _format_episodes(self, episodes: Optional[list[EpisodeContext]]) -> str:
+        """v4.1 — section "Previous Session Continuity". Dibingkai eksplisit
+        sebagai LATAR BELAKANG sesi lalu (bukan pesan Teacher) dengan
+        presedensi lebih rendah dari pernyataan Teacher saat ini (aturan scope
+        v3.10). Usia relatif memakai `format_memory_age` yang sama dengan
+        label usia memory. Panjang tiap ringkasan dibatasi ulang di sini
+        (CROSS_SESSION_EPISODE_MAX_CHARS) sebagai pengaman baris lama.
+        Kembalikan "" bila tidak ada episode."""
+        if not episodes:
+            return ""
+        now = datetime.now(timezone.utc)
+        lines = [
+            "Previous Session Continuity",
+            "Latar belakang dari sesi sebelumnya (bukan pesan Teacher). Bila Teacher "
+            "menyatakan hal berbeda sekarang, pernyataan Teacher saat ini yang berlaku.",
+        ]
+        for episode in episodes:
+            age = format_memory_age(episode.created_at, now)
+            head = f"({age}, {episode.turn_count} pesan) " if age else f"({episode.turn_count} pesan) "
+            summary = episode.summary.strip()
+            if len(summary) > CROSS_SESSION_EPISODE_MAX_CHARS:
+                summary = summary[: CROSS_SESSION_EPISODE_MAX_CHARS - 1].rstrip() + "…"
+            line = f"- {head}{summary}"
+            if episode.topics:
+                line += f" Topik: {', '.join(episode.topics)}."
+            lines.append(line)
+        return "\n".join(lines)
+
     def _format_emotion(self, state: BehaviorState) -> str:
         e = state.emotion
         return f"Current Emotion\n{e.current.value.capitalize()} ({e.intensity:.2f})"
@@ -233,6 +268,7 @@ class ContextBuilder:
         vision_context: Optional[VisionContext] = None,
         temporal_signals: Optional[TemporalSignals] = None,
         response_calibration: Optional[ResponseCalibration] = None,
+        episode_context: Optional[list[EpisodeContext]] = None,
     ) -> dict:
         """v3.9 Phase 1 (Adaptive Context Budget & Attention Allocation) —
         PURE measurement helper, NOL side effect, NOL capture Vision baru,
@@ -257,7 +293,10 @@ class ContextBuilder:
             "temporal": 0,
             "calibration": 0,
             "vision": 0,
+            "episode": 0,
         }
+        # v4.1 — memakai formatter yang SAMA dengan build() (anti-drift).
+        sizes["episode"] = len(self._format_episodes(episode_context))
         if temporal_signals is not None and not temporal_signals.is_empty():
             sizes["temporal"] = len(self._format_temporal(temporal_signals))
         if response_calibration is not None and not response_calibration.is_empty():
