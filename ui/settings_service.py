@@ -212,6 +212,12 @@ class SettingsService:
         supaya pilihan diingat saat aplikasi dibuka lagi."""
         self._write_env_key("ARONA_SPEECH_ENABLED", "true" if enabled else "false")
 
+    def save_initiative_enabled(self, enabled: bool) -> None:
+        """v4.0 — Simpan pilihan inisiatif otonom Arona (tombol di Chat) ke
+        .env yang sama. Berlaku langsung di sesi berjalan (MainWindow);
+        .env hanya supaya pilihan diingat saat aplikasi dibuka lagi."""
+        self._write_env_key("ARONA_INITIATIVE_ENABLED", "true" if enabled else "false")
+
     # ---------- Shared .env write helper ----------
     def _write_env_key(self, key: str, value: str) -> None:
         # BUGFIX (temuan Teacher): SEBELUMNYA pakai find_dotenv(usecwd=True)

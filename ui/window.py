@@ -30,7 +30,7 @@ from ui.memory_service import MemoryService  # <-- v1.1
 from ui.memory import MemoryPage  # <-- v1.1
 from ui.voice import VoicePage  # <-- v1.2
 from ui.avatar import AvatarPage  # <-- v1.3
-from ui.settings_service import SettingsService  # <-- v1.4
+from ui.settings_service import SettingsService, SettingsSaveError  # <-- v1.4
 from ui.settings import SettingsPage  # <-- v1.4
 from ui.vision import VisionPage  # <-- v1.5
 from ui.routine import RoutinePage  # <-- v1.6
@@ -48,7 +48,7 @@ from config.constants import (
     VTUBE_STUDIO_URL, VTUBE_PLUGIN_NAME, VTUBE_PLUGIN_DEVELOPER,
     VTUBE_TOKEN_PATH, VTUBE_MODEL_CONFIG_PATH, VTUBE_RECONNECT_INTERVAL,  # <-- Tambahan Konstanta VTube
 )
-from config.settings import GEMINI_API_KEY, SPEECH_ENABLED
+from config.settings import GEMINI_API_KEY, SPEECH_ENABLED, INITIATIVE_ENABLED
 from config.logger import logger
 from developer.performance_debug import PerformanceTracker
 from developer.developer import DeveloperService
@@ -64,6 +64,8 @@ class MainWindow(QMainWindow):
         self._voice_worker: VoiceWorker | None = None
         self._speak_worker: SpeakWorker | None = None
         self._autonomous_worker: AutonomousWorker | None = None  # <-- v1.8
+        # v4.0: inisiatif otonom menyala/mati (tombol di Chat; TERPISAH dari mute suara).
+        self._initiative_enabled: bool = INITIATIVE_ENABLED
         self._developer_dashboard: DeveloperDashboard | None = None  # <-- v1.7: dibuat lazy, reused kalau sudah terbuka
 
         # ---------- VTube Studio / Avatar Initialization (sebelum VoiceManager) ----------
@@ -280,7 +282,18 @@ class MainWindow(QMainWindow):
 
         input_layout.addWidget(self._input_box, stretch=1)
         input_layout.addWidget(self._mic_button)
+        # v4.0: toggle inisiatif otonom (Arona memulai obrolan sendiri).
+        # Hanya menghentikan/melanjutkan pesan proaktif; suara & chat biasa
+        # tidak terpengaruh.
+        self._initiative_button = QPushButton()
+        self._initiative_button.setObjectName("micButton")
+        self._initiative_button.setFixedWidth(46)
+        self._initiative_button.setCursor(Qt.PointingHandCursor)
+        self._initiative_button.clicked.connect(self._handle_initiative_toggle)
+        self._refresh_initiative_button()
+
         input_layout.addWidget(self._speech_button)
+        input_layout.addWidget(self._initiative_button)
         input_layout.addWidget(self._send_button)
 
         content_layout.addWidget(input_row)
@@ -313,7 +326,11 @@ class MainWindow(QMainWindow):
         self._set_text_input_enabled(False)
         self.statusBar().showMessage("Thinking...")
 
+        # v4.0: bubble Arona dibuat sekali (placeholder), diisi progresif.
+        self._chat_area.start_streaming_message()
+
         self._worker = ChatWorker(self._companion, text)
+        self._worker.chunk_received.connect(self._on_reply_chunk)
         self._worker.result_ready.connect(self._on_reply_received)
         self._worker.error_occurred.connect(self._on_error)
         self._worker.start()
@@ -336,8 +353,17 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Conversation cleared", 3000)
         logger.info("Conversation cleared from menu.")
 
+    def _on_reply_chunk(self, chunk: str) -> None:
+        if not self._chat_area.has_streaming_message():
+            return
+        self._chat_area.append_streaming_chunk(chunk)
+        self.statusBar().showMessage("Arona sedang mengetik...")
+
     def _on_reply_received(self, reply: str) -> None:
-        self._chat_area.add_message(reply, is_user=False)
+        if self._chat_area.has_streaming_message():
+            self._chat_area.finish_streaming_message(reply)
+        else:
+            self._chat_area.add_message(reply, is_user=False)
         self.statusBar().showMessage("Connected", 3000)
         self._set_text_input_enabled(True)
         logger.info("Message received in GUI.")
@@ -376,13 +402,47 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready", 2000)
 
     def _on_error(self, message: str, is_rate_limit: bool) -> None:
+        # v4.0: bila stream putus di tengah balasan, teks parsial tetap
+        # terlihat (diberi penanda) tetapi TIDAK ada di Conversation/memory
+        # (lihat Companion.chat_stream); bila belum ada teks, bubble dibuang.
+        if self._chat_area.has_streaming_message():
+            if self._chat_area.streaming_text():
+                self._chat_area.append_streaming_chunk("\n\n[balasan terputus]")
+                self._chat_area.finish_streaming_message()
+            else:
+                self._chat_area.abort_streaming_message()
         self._chat_area.add_message(message, is_user=False)
         self.statusBar().showMessage("Error", 3000)
         self._set_text_input_enabled(True)
 
     # ---------- Autonomous Interaction (v1.8) ----------
 
+    def _handle_initiative_toggle(self) -> None:
+        self._initiative_enabled = not self._initiative_enabled
+        try:
+            self._settings_service.save_initiative_enabled(self._initiative_enabled)
+        except SettingsSaveError as e:
+            logger.warning("Gagal menyimpan ARONA_INITIATIVE_ENABLED: {}", e)
+            self.statusBar().showMessage("Pilihan inisiatif tidak tersimpan ke .env (tetap berlaku di sesi ini)", 5000)
+        else:
+            self.statusBar().showMessage(
+                "Inisiatif Arona: " + ("nyala" if self._initiative_enabled else "mati"), 3000
+            )
+        self._refresh_initiative_button()
+
+    def _refresh_initiative_button(self) -> None:
+        if self._initiative_enabled:
+            self._initiative_button.setText("💬")
+            self._initiative_button.setToolTip("Inisiatif Arona: nyala (klik untuk menghentikan pesan otomatis)")
+        else:
+            self._initiative_button.setText("🔕")
+            self._initiative_button.setToolTip("Inisiatif Arona: mati (klik untuk menyalakan pesan otomatis)")
+
     def _handle_autonomous_check(self) -> None:
+        # v4.0: inisiatif dimatikan Teacher -> lewati siklus cek sepenuhnya
+        # (tidak ada Routine/Initiative.update, tidak ada panggilan LLM).
+        if not self._initiative_enabled:
+            return
         # Companion sedang sibuk (chat/voice worker aktif) -> lewati siklus
         # ini. Reuse flag busy yang SUDAH ADA (_set_text_input_enabled),
         # bukan lock baru (spec §24: "reuse any existing processing lock").

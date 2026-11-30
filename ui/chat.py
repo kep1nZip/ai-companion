@@ -80,11 +80,11 @@ class ChatBubble(QFrame):
         label.setWordWrap(True)
         label.setObjectName("bubbleLabel")
         label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self._label = label
 
         # Lebar bubble mengikuti panjang teks (maks 460px) — tanpa ini QLabel
         # word-wrap menyempit jadi kolom sempit.
-        text_width = max(label.fontMetrics().horizontalAdvance(line) for line in text.split("\n") or [""])
-        label.setMinimumWidth(min(text_width + 8, 460))
+        self._apply_label_width(text)
 
         # Timestamp kecil di bawah teks (jam:menit); tooltip = tanggal + detik.
         # Waktu pesan DITENTUKAN saat bubble dibuat (percakapan tidak di-persist).
@@ -93,6 +93,7 @@ class ChatBubble(QFrame):
         time_label.setObjectName("bubbleTime")
         time_label.setToolTip(sent_at.strftime("%d/%m/%Y %H:%M:%S"))
         time_label.setAlignment((Qt.AlignRight if is_user else Qt.AlignLeft) | Qt.AlignVCenter)
+        self._time_label = time_label
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 8)
@@ -102,6 +103,26 @@ class ChatBubble(QFrame):
 
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self.setMaximumWidth(500)
+
+    def _apply_label_width(self, text: str) -> None:
+        text_width = max(self._label.fontMetrics().horizontalAdvance(line) for line in text.split("\n") or [""])
+        self._label.setMinimumWidth(min(text_width + 8, 460))
+
+    def text(self) -> str:
+        return self._label.text()
+
+    def set_text(self, text: str) -> None:
+        """v4.0 — ganti teks bubble di tempat (dipakai streaming); lebar
+        mengikuti aturan yang sama dengan saat bubble dibuat (maks 460px)."""
+        self._label.setText(text)
+        self._apply_label_width(text)
+
+    def set_timestamp(self, sent_at: datetime) -> None:
+        self._time_label.setText(sent_at.strftime("%H:%M"))
+        self._time_label.setToolTip(sent_at.strftime("%d/%m/%Y %H:%M:%S"))
+
+    def set_timestamp_visible(self, visible: bool) -> None:
+        self._time_label.setVisible(visible)
 
 
 class ChatArea(QScrollArea):
@@ -125,8 +146,15 @@ class ChatArea(QScrollArea):
         self._user_avatar = _load_circular_avatar(_USER_ICON_PATH)
         self._arona_avatar = _load_circular_avatar(_ARONA_ICON_PATH)
 
+        # v4.0 — bubble Arona yang sedang diisi streaming (satu pada satu waktu).
+        self._streaming_bubble: Optional[ChatBubble] = None
+        self._streaming_row: Optional[QWidget] = None
+        self._streaming_text = ""
+
     def add_message(self, text: str, is_user: bool, timestamp: Optional[datetime] = None) -> None:
-        bubble = ChatBubble(text, is_user, timestamp)
+        self._add_bubble_row(ChatBubble(text, is_user, timestamp), is_user)
+
+    def _add_bubble_row(self, bubble: ChatBubble, is_user: bool) -> QWidget:
         avatar = AvatarLabel(self._user_avatar if is_user else self._arona_avatar)
 
         row = QHBoxLayout()
@@ -147,8 +175,78 @@ class ChatArea(QScrollArea):
         self._layout.addWidget(row_widget)
 
         QTimer.singleShot(0, self._scroll_to_bottom)
+        return row_widget
+
+    # ---------- Streaming (v4.0) ----------
+
+    _STREAM_PLACEHOLDER = "…"
+
+    def start_streaming_message(self) -> None:
+        """Buat SATU bubble Arona kosong (placeholder "…") yang akan diisi
+        `append_streaming_chunk()`. Widget dibuat sekali; chunk berikutnya
+        hanya mengubah teks label di tempat. Timestamp disembunyikan sampai
+        `finish_streaming_message()`. Memanggilnya saat ada stream aktif
+        menutup stream sebelumnya apa adanya."""
+        if self._streaming_bubble is not None:
+            self.finish_streaming_message()
+        bubble = ChatBubble(self._STREAM_PLACEHOLDER, is_user=False)
+        bubble.set_timestamp_visible(False)
+        self._streaming_bubble = bubble
+        self._streaming_text = ""
+        self._streaming_row = self._add_bubble_row(bubble, is_user=False)
+
+    def has_streaming_message(self) -> bool:
+        return self._streaming_bubble is not None
+
+    def streaming_text(self) -> str:
+        return self._streaming_text
+
+    def append_streaming_chunk(self, chunk: str) -> None:
+        """Tambah teks ke bubble streaming aktif. Chunk kosong diabaikan;
+        tanpa stream aktif = no-op. Auto-scroll hanya bila posisi scroll
+        sudah di dasar (Teacher yang scroll ke atas tidak ditarik turun)."""
+        if self._streaming_bubble is None or not chunk:
+            return
+        scrollbar = self.verticalScrollBar()
+        was_at_bottom = scrollbar.value() >= scrollbar.maximum() - 40
+        self._streaming_text += chunk
+        self._streaming_bubble.set_text(self._streaming_text)
+        if was_at_bottom:
+            QTimer.singleShot(0, self._scroll_to_bottom)
+
+    def finish_streaming_message(self, final_text: Optional[str] = None, timestamp: Optional[datetime] = None) -> None:
+        """Selesaikan bubble streaming: teks akhir (default = hasil akumulasi),
+        tampilkan timestamp HH:MM, lepaskan referensi stream."""
+        bubble = self._streaming_bubble
+        if bubble is None:
+            return
+        if final_text is not None and final_text != self._streaming_text:
+            self._streaming_text = final_text
+            bubble.set_text(final_text)
+        bubble.set_timestamp(timestamp or datetime.now())
+        bubble.set_timestamp_visible(True)
+        self._streaming_bubble = None
+        self._streaming_row = None
+        self._streaming_text = ""
+        QTimer.singleShot(0, self._scroll_to_bottom)
+
+    def abort_streaming_message(self) -> None:
+        """Buang bubble streaming yang belum menerima teks sama sekali
+        (mis. error sebelum token pertama)."""
+        row = self._streaming_row
+        self._streaming_bubble = None
+        self._streaming_row = None
+        self._streaming_text = ""
+        if row is not None:
+            self._layout.removeWidget(row)
+            row.hide()
+            row.setParent(None)
+            row.deleteLater()
 
     def clear_messages(self) -> None:
+        self._streaming_bubble = None
+        self._streaming_row = None
+        self._streaming_text = ""
         while self._layout.count():
             item = self._layout.takeAt(0)
             widget = item.widget()

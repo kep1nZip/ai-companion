@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from typing import Optional
+from typing import Iterator, Optional
 
 from google.genai import types
 from google.genai.errors import ClientError, ServerError
@@ -68,6 +68,40 @@ class GeminiProvider(LanguageModelProvider):
                     wait_seconds = _TRANSIENT_RETRY_BACKOFF_SECONDS * attempt
                     logger.warning(
                         "Gemini ServerError (percobaan {}/{}), retry dalam {}s: {}",
+                        attempt, _TRANSIENT_RETRY_ATTEMPTS, wait_seconds, e,
+                    )
+                    time.sleep(wait_seconds)
+                    continue
+                logger.error("Gemini ServerError setelah {} percobaan, menyerah: {}", _TRANSIENT_RETRY_ATTEMPTS, e)
+                raise ProviderError(f"Gemini sedang mengalami gangguan sementara (server error): {e}") from e
+
+    def stream(self, contents: list[types.Content]) -> Iterator[str]:
+        """v4.0 — streaming lewat GeminiClient.send_stream(). Penerjemahan
+        exception SAMA dengan `generate()`. Retry ServerError hanya dilakukan
+        selama BELUM ada potongan yang dihasilkan (retry setelah teks
+        sebagian keluar akan menggandakan teks di GUI); jika error datang
+        di tengah stream, langsung ProviderError."""
+        for attempt in range(1, _TRANSIENT_RETRY_ATTEMPTS + 1):
+            produced = False
+            try:
+                for delta in self._client.send_stream(contents):
+                    produced = True
+                    yield delta
+                return
+            except GeminiResponseError as e:
+                raise ProviderResponseError(str(e)) from e
+            except ClientError as e:
+                if "429" in str(e):
+                    raise ProviderRateLimitError(str(e)) from e
+                raise ProviderError(str(e)) from e
+            except ServerError as e:
+                if produced:
+                    logger.error("Gemini ServerError di tengah stream: {}", e)
+                    raise ProviderError(f"Koneksi Gemini terputus di tengah balasan (server error): {e}") from e
+                if attempt < _TRANSIENT_RETRY_ATTEMPTS:
+                    wait_seconds = _TRANSIENT_RETRY_BACKOFF_SECONDS * attempt
+                    logger.warning(
+                        "Gemini ServerError saat membuka stream (percobaan {}/{}), retry dalam {}s: {}",
                         attempt, _TRANSIENT_RETRY_ATTEMPTS, wait_seconds, e,
                     )
                     time.sleep(wait_seconds)

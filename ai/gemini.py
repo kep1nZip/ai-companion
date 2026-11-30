@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Iterator, Optional
 
 from google import genai
 from google.genai import types
@@ -56,3 +56,30 @@ class GeminiClient:
             )
 
         return text
+
+    def send_stream(self, contents: list[types.Content]) -> Iterator[str]:
+        """v4.0 — versi streaming `send()`: menghasilkan potongan teks tak
+        kosong dari `generate_content_stream`. Config/model/system prompt
+        SAMA persis dengan `send()`. Bila stream selesai tanpa teks sama
+        sekali -> GeminiResponseError (kontrak sama dengan `send()`)."""
+        produced = False
+        last_finish_reason = None
+        for chunk in self._client.models.generate_content_stream(
+            model=self._model_name,
+            contents=contents,
+            config=self._config,
+        ):
+            try:
+                last_finish_reason = chunk.candidates[0].finish_reason
+            except (AttributeError, IndexError, TypeError):
+                pass
+            text = chunk.text
+            if text:
+                produced = True
+                yield text
+
+        if not produced:
+            logger.error("Gemini stream selesai tanpa teks. finish_reason={}", last_finish_reason)
+            raise GeminiResponseError(
+                f"Gemini tidak memberikan balasan teks (finish_reason={last_finish_reason})"
+            )

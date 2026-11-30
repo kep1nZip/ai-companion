@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "3.4"
+VERSION = "4.0.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -18,6 +18,20 @@ EPHEMERAL_CONTEXT_MEMORY_LIMIT = 10
 # tidak berubah) — cuma memperluas kolam kandidat di tahap SEBELUM
 # dipangkas.
 MEMORY_CANDIDATE_POOL_LIMIT = 30
+
+# v4.0 — Streaming. Timeout LocalProvider.stream(): `read` memakai
+# LOCAL_PROVIDER_TIMEOUT (config/settings.py) dan berarti JEDA DIAM antar
+# potongan data (idle), BUKAN total durasi generasi. Tiga nilai lain
+# bersifat teknis (koneksi ke localhost), bukan tuning performa.
+LOCAL_STREAM_CONNECT_TIMEOUT_SECONDS = 10.0
+LOCAL_STREAM_WRITE_TIMEOUT_SECONDS = 30.0
+LOCAL_STREAM_POOL_TIMEOUT_SECONDS = 10.0
+
+# v4.0 — ChatWorker menggabungkan potongan teks yang datang sangat rapat
+# (Gemini bisa mengirim banyak potongan per detik) agar GUI thread tidak
+# dibanjiri setLayout/setText. Flush dilakukan saat potongan datang (bukan
+# timer) dan sisa buffer selalu di-flush di akhir stream.
+STREAM_UI_FLUSH_INTERVAL_SECONDS = 0.05
 
 LOG_DIR = "logs"
 LOG_FILE = "app.log"

@@ -67,6 +67,12 @@ except ValueError:
 # Nilai "0/false/no/off" = mati; selain itu nyala.
 SPEECH_ENABLED = os.getenv("ARONA_SPEECH_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 
+# v4.0 — Inisiatif otonom Arona (pesan yang dimulai Arona sendiri) menyala/mati.
+# Diubah lewat tombol di Chat (disimpan ke .env oleh
+# SettingsService.save_initiative_enabled), TERPISAH dari ARONA_SPEECH_ENABLED
+# (yang hanya membisukan suara). Default: nyala. "0/false/no/off" = mati.
+INITIATIVE_ENABLED = os.getenv("ARONA_INITIATIVE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
 # Batas jumlah token yang boleh di-generate Local untuk CHAT UTAMA. Sebelumnya
 # TIDAK ADA batas: saat model 8B jatuh ke loop pengulangan (log LM Studio
 # 2026-10-16: 2.629 token berulang), generasi jalan terus sampai timeout 120s

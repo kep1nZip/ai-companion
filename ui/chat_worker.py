@@ -1,15 +1,26 @@
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import QThread, Signal
 
 from ai.companion import Companion, RateLimitError, CompanionError
+from config.constants import STREAM_UI_FLUSH_INTERVAL_SECONDS
+from config.logger import logger
 
 
 class ChatWorker(QThread):
-    """Menjalankan Companion.chat() di background thread — GUI TIDAK PERNAH
-    memanggil companion.chat() langsung di main thread (biar tidak freeze).
-    Tidak ada logic AI di sini, cuma pass-through + error mapping ke Signal."""
+    """Menjalankan Companion.chat_stream() di background thread — GUI TIDAK
+    PERNAH memanggil companion di main thread (biar tidak freeze). Tidak ada
+    logic AI di sini, cuma pass-through + error mapping ke Signal.
 
+    v4.0: `chunk_received(str)` dipancarkan progresif (potongan yang datang
+    sangat rapat digabung, lihat STREAM_UI_FLUSH_INTERVAL_SECONDS);
+    `result_ready(str)` dipancarkan SEKALI di akhir dengan balasan LENGKAP.
+    Signal dari satu thread sampai ke GUI berurutan, jadi semua chunk selalu
+    diproses sebelum result_ready."""
+
+    chunk_received = Signal(str)
     result_ready = Signal(str)
     error_occurred = Signal(str, bool)  # (pesan, is_rate_limit)
 
@@ -20,8 +31,22 @@ class ChatWorker(QThread):
 
     def run(self) -> None:
         try:
-            reply = self._companion.chat(self._user_input)
-            self.result_ready.emit(reply)
+            parts: list[str] = []
+            pending: list[str] = []
+            last_flush = 0.0
+
+            for delta in self._companion.chat_stream(self._user_input):
+                parts.append(delta)
+                pending.append(delta)
+                now = time.monotonic()
+                if now - last_flush >= STREAM_UI_FLUSH_INTERVAL_SECONDS:
+                    self.chunk_received.emit("".join(pending))
+                    pending.clear()
+                    last_flush = now
+
+            if pending:
+                self.chunk_received.emit("".join(pending))
+            self.result_ready.emit("".join(parts))
 
         except RateLimitError:
             self.error_occurred.emit(
@@ -31,6 +56,12 @@ class ChatWorker(QThread):
             )
 
         except CompanionError as e:
+            self.error_occurred.emit(
+                f"(Eh?) Ada masalah sistem, Teacher... Error: {e}", False
+            )
+
+        except Exception as e:  # noqa: BLE001 — jaring pengaman: input GUI tidak boleh macet
+            logger.exception("ChatWorker: error tak terduga saat streaming: {}", e)
             self.error_occurred.emit(
                 f"(Eh?) Ada masalah sistem, Teacher... Error: {e}", False
             )

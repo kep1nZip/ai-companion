@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Iterator
 
 from google.genai import types
 
@@ -54,3 +55,20 @@ class LanguageModelProvider(ABC):
         - ProviderRateLimitError: rate limit/kuota habis.
         - ProviderError: kegagalan umum lainnya (network, auth, dst)."""
         raise NotImplementedError
+
+    def stream(self, contents: list[types.Content]) -> Iterator[str]:
+        """v4.0 — Streaming: hasilkan potongan teks (delta) berurutan saat
+        model menghasilkannya. Kontrak input SAMA dengan `generate()`
+        (`contents` sudah dirangkai Companion; provider tidak merangkai
+        konteks). Implementasi DEFAULT ini bukan abstract supaya provider/
+        test double lama yang hanya punya `generate()` tetap kompatibel:
+        ia menunggu balasan penuh lalu menghasilkannya sebagai SATU potongan.
+
+        Exception yang boleh keluar (sama dengan `generate()`): ProviderError,
+        ProviderRateLimitError, ProviderResponseError — termasuk bila stream
+        terputus di tengah jalan. Potongan kosong ("") tidak perlu dihasilkan.
+
+        Catatan: dengan stream, error bisa muncul SETELAH sebagian teks
+        sudah dihasilkan; pemanggil (Companion) yang memutuskan nasib teks
+        parsial itu."""
+        yield self.generate(contents)

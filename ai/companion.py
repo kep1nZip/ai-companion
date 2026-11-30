@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 import time
 from datetime import datetime, timezone
-from typing import Optional
+from contextlib import nullcontext
+from typing import Iterator, Optional
 from zoneinfo import ZoneInfo
 
 from google.genai import types
@@ -346,7 +347,12 @@ class Companion:
         with self._performance.timer(name):
             return fn()
 
-    def chat(self, user_input: str) -> str:
+    def _prepare_turn(self, user_input: str) -> tuple[list[types.Content], Optional[RoutineEvent], Optional[DecisionResult]]:
+        """v4.0 — Persiapan giliran chat BERSAMA untuk `chat()` dan
+        `chat_stream()` (satu-satunya tempat konteks dirakit, supaya kedua
+        jalur tidak bisa menyimpang): tambah pesan Teacher, update behavior,
+        Routine/Initiative, lalu `_build_contents()`. Isi PERSIS yang dulu
+        ada di awal `chat()`; tidak ada percabangan per-provider."""
         self._conversation.add_user_message(user_input)
         logger.info("Teacher: {}", user_input)
 
@@ -370,67 +376,134 @@ class Companion:
         )
 
         contents = self._build_contents(user_input, behavior_state, vision_context, routine_event, decision_result)
+        return contents, routine_event, decision_result
 
-        try:
-            # v2.4 Phase 1 (Provider Consistency): log sekarang menyebut nama
-            # provider yang BENAR-BENAR aktif (self._ai_provider_name),
-            # BUKAN literal "Gemini" — SEBELUMNYA baris ini tetap tertulis
-            # "Gemini Request" walau AI_PROVIDER=local, membingungkan saat
-            # membaca log (Provider Map v2.4 Phase 0 §1). Tidak ada
-            # perubahan behavior, murni teks log.
-            logger.info("{} Request", self._ai_provider_name.capitalize())
-            reply = self._timed("gemini", lambda: self._gemini.generate(contents))
-            self._conversation.add_assistant_message(reply)
-            logger.info("{} Reply", self._ai_provider_name.capitalize())
-            logger.info("Arona: {}", reply)
+    def _finalize_turn(
+        self,
+        user_input: str,
+        reply: str,
+        routine_event: Optional[RoutineEvent],
+        decision_result: Optional[DecisionResult],
+    ) -> None:
+        """v4.0 — Finalisasi giliran BERSAMA `chat()`/`chat_stream()`; dipanggil
+        TEPAT SEKALI, hanya setelah balasan LENGKAP & valid. Isi PERSIS yang
+        dulu ada di dalam `try` dan setelah `except` di `chat()`."""
+        self._conversation.add_assistant_message(reply)
+        logger.info("{} Reply", self._ai_provider_name.capitalize())
+        logger.info("Arona: {}", reply)
 
-            # BUGFIX: sebelumnya routine_event ditandai "completed" (masuk
-            # Recent History, mulai cooldown) HANYA karena Gemini berhasil
-            # membalas APA PUN — padahal Routine cuma dikirim sebagai
-            # "saran" (Routine Suggestion) yang Gemini bebas abaikan.
-            # Akibatnya: Stretch/Lunch Reminder bisa tercatat "selesai" di
-            # Recent History walau Arona sama sekali tidak menyinggungnya
-            # (mis. Teacher lagi ngobrol topik lain). Sekarang HANYA ditandai
-            # selesai kalau Initiative juga bilang ini momen yang pas untuk
-            # proaktif (decision_result.should_start) — kalau tidak, event
-            # tetap pending sampai expired atau sampai momen yang benar-benar
-            # kondusif tiba.
-            if routine_event and self._routine and decision_result and decision_result.should_start:
-                self._routine.mark_completed(routine_event)
-            if decision_result and decision_result.should_start and self._initiative:
-                self._initiative.mark_started()
-
-        # v2.0: Companion sekarang cuma menangkap exception PROVIDER-AGNOSTIC
-        # (ai/providers/base.py) — logic deteksi "429"/dsb sudah pindah ke
-        # dalam GeminiProvider (v2.0 §34: itu tanggung jawab provider, bukan
-        # Companion). Kalau nanti provider lain (local) aktif, blok except
-        # ini TIDAK PERLU diubah sama sekali.
-        except ProviderResponseError as e:
-            self._conversation.rollback_last_message()
-            logger.warning("Balasan provider kosong, pesan Teacher di-rollback: {}", e)
-            raise CompanionError(
-                "Arona kehabisan kata-kata sesaat, Teacher... coba ulangi lagi ya."
-            ) from e
-
-        except ProviderRateLimitError as e:
-            self._conversation.rollback_last_message()
-            logger.warning("Rate limit hit: {}", e)
-            raise RateLimitError(str(e)) from e
-
-        except ProviderError as e:
-            self._conversation.rollback_last_message()
-            logger.error("Provider error: {}", e)
-            raise CompanionError(str(e)) from e
+        # BUGFIX: sebelumnya routine_event ditandai "completed" (masuk
+        # Recent History, mulai cooldown) HANYA karena Gemini berhasil
+        # membalas APA PUN — padahal Routine cuma dikirim sebagai
+        # "saran" (Routine Suggestion) yang Gemini bebas abaikan.
+        # Akibatnya: Stretch/Lunch Reminder bisa tercatat "selesai" di
+        # Recent History walau Arona sama sekali tidak menyinggungnya
+        # (mis. Teacher lagi ngobrol topik lain). Sekarang HANYA ditandai
+        # selesai kalau Initiative juga bilang ini momen yang pas untuk
+        # proaktif (decision_result.should_start) — kalau tidak, event
+        # tetap pending sampai expired atau sampai momen yang benar-benar
+        # kondusif tiba.
+        if routine_event and self._routine and decision_result and decision_result.should_start:
+            self._routine.mark_completed(routine_event)
+        if decision_result and decision_result.should_start and self._initiative:
+            self._initiative.mark_started()
 
         # v2.1 §10 Ordering Rule: dipanggil SETELAH reply divalidasi & masuk
-        # Conversation (add_assistant_message di atas sudah terjadi, dan kita
-        # sudah lewat blok except tanpa exception) — TAPI cuma untuk
-        # MENJADWALKAN, bukan menunggu hasilnya. Baris ini sendiri tidak
-        # memblokir apa pun (submit() di MemoryExtractionWorker return
-        # seketika) — chat() return SEKARANG tidak lagi menunggu Gemini
-        # extraction call kedua seperti sebelum v2.1.
+        # Conversation — TAPI cuma untuk MENJADWALKAN, bukan menunggu
+        # hasilnya (submit() di MemoryExtractionWorker return seketika).
+        # v4.0 §4.1: untuk stream, ini hanya dipanggil setelah balasan LENGKAP.
         self._schedule_memory_extraction(user_input)
+
+    def _translate_provider_error(self, error: ProviderError) -> Exception:
+        """v4.0 — Pemetaan exception provider -> exception Companion, BERSAMA
+        untuk `chat()`/`chat_stream()` (dulu tiga blok `except` di `chat()`).
+        Selalu rollback pesan Teacher terakhir, lalu KEMBALIKAN exception
+        yang harus di-raise pemanggil. v2.0: hanya tipe provider-agnostic
+        (ai/providers/base.py) yang dikenal di sini."""
+        self._conversation.rollback_last_message()
+        if isinstance(error, ProviderResponseError):
+            logger.warning("Balasan provider kosong, pesan Teacher di-rollback: {}", error)
+            return CompanionError("Arona kehabisan kata-kata sesaat, Teacher... coba ulangi lagi ya.")
+        if isinstance(error, ProviderRateLimitError):
+            logger.warning("Rate limit hit: {}", error)
+            return RateLimitError(str(error))
+        logger.error("Provider error: {}", error)
+        return CompanionError(str(error))
+
+    def chat(self, user_input: str) -> str:
+        contents, routine_event, decision_result = self._prepare_turn(user_input)
+
+        try:
+            # v2.4 Phase 1 (Provider Consistency): log menyebut nama provider
+            # yang BENAR-BENAR aktif (self._ai_provider_name), bukan literal.
+            logger.info("{} Request", self._ai_provider_name.capitalize())
+            reply = self._timed("gemini", lambda: self._gemini.generate(contents))
+        except ProviderError as e:
+            raise self._translate_provider_error(e) from e
+
+        self._finalize_turn(user_input, reply, routine_event, decision_result)
         return reply
+
+    def _provider_stream(self, contents: list[types.Content]) -> Iterator[str]:
+        """v4.0 — Potongan teks dari provider aktif. Provider/test double
+        tanpa `stream()` (atau `stream()` yang melempar NotImplementedError
+        SEBELUM mengeluarkan potongan) jatuh ke `generate()` dan menghasilkan
+        balasan penuh sebagai satu potongan. Tidak ada percabangan per-provider."""
+        stream_fn = getattr(self._gemini, "stream", None)
+        if stream_fn is None:
+            yield self._gemini.generate(contents)
+            return
+        started = False
+        try:
+            for delta in stream_fn(contents):
+                started = True
+                yield delta
+        except NotImplementedError:
+            if started:
+                raise
+            yield self._gemini.generate(contents)
+
+    def chat_stream(self, user_input: str) -> Iterator[str]:
+        """v4.0 — Versi streaming `chat()`. Generator: menghasilkan delta teks
+        tak kosong sesuai urutan datang; konteks dirakit oleh `_prepare_turn`
+        yang SAMA dengan `chat()`. Finalisasi (Conversation, Routine/
+        Initiative, ekstraksi memory) berjalan TEPAT SEKALI setelah stream
+        habis normal dengan teks tak kosong. Bila provider gagal di tengah
+        jalan, atau balasan akhirnya kosong, pesan Teacher di-rollback dan
+        exception yang sama dengan `chat()` di-raise (teks parsial TIDAK
+        masuk Conversation maupun ekstraksi memory). Pemanggil WAJIB
+        menghabiskan generator; menutupnya lebih awal = giliran dibatalkan
+        (rollback, tanpa finalisasi)."""
+        contents, routine_event, decision_result = self._prepare_turn(user_input)
+
+        parts: list[str] = []
+        completed = False  # balasan lengkap & valid -> boleh difinalisasi
+        settled = False    # pesan Teacher sudah di-rollback oleh _translate_provider_error
+        try:
+            logger.info("{} Stream Request", self._ai_provider_name.capitalize())
+            timer = self._performance.timer("gemini") if self._performance is not None else nullcontext()
+            with timer:
+                for delta in self._provider_stream(contents):
+                    if not delta:
+                        continue
+                    parts.append(delta)
+                    yield delta
+
+            reply = "".join(parts)
+            if not reply.strip():
+                raise ProviderResponseError("Provider mengembalikan balasan kosong.")
+            completed = True
+        except ProviderError as e:
+            settled = True
+            raise self._translate_provider_error(e) from e
+        finally:
+            if not completed and not settled:
+                # Generator ditutup pemanggil (GeneratorExit) atau exception
+                # tak terduga: batalkan giliran supaya Conversation tidak
+                # menyisakan pesan Teacher tanpa balasan.
+                self._conversation.rollback_last_message()
+
+        self._finalize_turn(user_input, reply, routine_event, decision_result)
 
     def check_autonomous_opportunity(
         self, is_voice_active: bool = False, is_actively_typing: bool = False
