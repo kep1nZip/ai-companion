@@ -17,8 +17,9 @@ from PySide6.QtWidgets import (
     QStackedWidget,  # <-- v1.1: page switching (Chat / Memory)
 )
 
-from ui.chat import ChatArea
+from ui.chat import ActionConfirmCard, ChatArea
 from ui.chat_worker import ChatWorker
+from ui.action_worker import ActionWorker  # <-- v4.2
 from ui.autonomous_worker import AutonomousWorker  # <-- v1.8
 from ui.voice_worker import VoiceWorker
 from ui.speak_worker import SpeakWorker
@@ -64,6 +65,7 @@ class MainWindow(QMainWindow):
         self._voice_worker: VoiceWorker | None = None
         self._speak_worker: SpeakWorker | None = None
         self._autonomous_worker: AutonomousWorker | None = None  # <-- v1.8
+        self._action_worker: ActionWorker | None = None  # <-- v4.2: eksekusi aksi yang sudah disetujui
         # v4.0: inisiatif otonom menyala/mati (tombol di Chat; TERPISAH dari mute suara).
         self._initiative_enabled: bool = INITIATIVE_ENABLED
         self._developer_dashboard: DeveloperDashboard | None = None  # <-- v1.7: dibuat lazy, reused kalau sudah terbuka
@@ -249,6 +251,13 @@ class MainWindow(QMainWindow):
         self._chat_area = ChatArea()
         content_layout.addWidget(self._chat_area, stretch=1)
 
+        # v4.2: gerbang konfirmasi aksi desktop (tersembunyi sampai ada proposal
+        # tervalidasi). Eksekusi OS HANYA setelah tombol Jalankan ditekan.
+        self._action_card = ActionConfirmCard()
+        self._action_card.approved.connect(self._on_action_approved)
+        self._action_card.rejected.connect(self._on_action_rejected)
+        content_layout.addWidget(self._action_card)
+
         input_row = QWidget()
         input_row.setObjectName("inputRow")
         input_layout = QHBoxLayout(input_row)
@@ -320,6 +329,9 @@ class MainWindow(QMainWindow):
             self._handle_command(text)
             return
 
+        # v4.2: pesan baru = aksi yang masih menunggu dianggap dibatalkan.
+        self._cancel_pending_action()
+
         self._chat_area.add_message(text, is_user=True)
         logger.info("Message sent from GUI: {}", text)
 
@@ -332,6 +344,7 @@ class MainWindow(QMainWindow):
         self._worker = ChatWorker(self._companion, text)
         self._worker.chunk_received.connect(self._on_reply_chunk)
         self._worker.result_ready.connect(self._on_reply_received)
+        self._worker.action_outcome.connect(self._on_action_outcome)
         self._worker.error_occurred.connect(self._on_error)
         self._worker.start()
 
@@ -339,6 +352,7 @@ class MainWindow(QMainWindow):
         result = run_command(text, self._companion)
 
         if text.strip().lower() == "/clear":
+            self._cancel_pending_action()
             self._chat_area.clear_messages()
         else:
             self._chat_area.add_message(result.message, is_user=False)
@@ -348,6 +362,7 @@ class MainWindow(QMainWindow):
             self.close()
 
     def _handle_clear_chat(self) -> None:
+        self._cancel_pending_action()
         self._companion.clear_history()
         self._chat_area.clear_messages()
         self.statusBar().showMessage("Conversation cleared", 3000)
@@ -372,6 +387,46 @@ class MainWindow(QMainWindow):
 
         behavior_state = self._companion.current_behavior_state()
         self._avatar_worker.apply_mood(behavior_state.internal.mood.value)
+
+    # ---------- Safe Desktop Automation (v4.2) ----------
+
+    def _on_action_outcome(self, outcome) -> None:
+        """Hasil aksi satu giliran: proposal tervalidasi -> kartu konfirmasi
+        (BELUM ada eksekusi); proposal diblokir/tak valid -> catatan netral."""
+        if outcome.notice:
+            self._chat_area.add_message("⚠️ " + outcome.notice, is_user=False)
+        if outcome.proposal is not None:
+            self._cancel_pending_action()  # hanya satu kartu pada satu waktu
+            self._action_card.show_proposal(outcome.proposal)
+            self.statusBar().showMessage("Menunggu konfirmasi aksi dari Teacher...")
+
+    def _on_action_approved(self, proposal) -> None:
+        self.statusBar().showMessage("Menjalankan aksi...")
+        logger.info("Aksi disetujui Teacher di GUI: id={} type={}", proposal.action_id, proposal.action_type)
+        self._action_worker = ActionWorker(self._companion, proposal)
+        self._action_worker.finished_action.connect(self._on_action_finished)
+        self._action_worker.start()
+
+    def _on_action_rejected(self, proposal) -> None:
+        self._companion.reject_action_proposal(proposal)
+        self._chat_area.add_message("Aksi dibatalkan — tidak ada yang dijalankan.", is_user=False)
+        self.statusBar().showMessage("Aksi dibatalkan", 3000)
+
+    def _on_action_finished(self, result) -> None:
+        icon = "✅" if result.success else "⚠️"
+        text = f"{icon} {result.message}"
+        if result.output:
+            text += f"\n\n{result.output}"
+        self._chat_area.add_message(text, is_user=False)
+        self.statusBar().showMessage("Aksi selesai" if result.success else "Aksi gagal", 3000)
+
+    def _cancel_pending_action(self) -> None:
+        """Kartu yang belum dijawab dibatalkan (nol panggilan OS): dipakai saat
+        pesan baru, /clear, dan penutupan jendela."""
+        proposal = self._action_card.dismiss()
+        if proposal is not None:
+            self._companion.reject_action_proposal(proposal)
+            logger.info("Aksi menunggu dibatalkan otomatis: id={}", proposal.action_id)
 
     def _handle_speech_toggle(self) -> None:
         enabled = not self._voice_manager.speech_enabled
@@ -448,6 +503,8 @@ class MainWindow(QMainWindow):
         # bukan lock baru (spec §24: "reuse any existing processing lock").
         if not self._input_box.isEnabled():
             return
+        if self._action_card.has_pending():
+            return  # Teacher sedang memutuskan sebuah aksi -> jangan menyela
         if self._autonomous_worker is not None and self._autonomous_worker.isRunning():
             return  # siklus sebelumnya (jarang) masih berjalan -> jangan tumpuk
 
@@ -508,6 +565,12 @@ class MainWindow(QMainWindow):
         self._chat_area.add_message(reply, is_user=False)
         self.statusBar().showMessage("Completed", 3000)
         self._reset_voice_ui()
+        # v4.2: jalur voice memakai Companion.chat() yang sama -> proposal aksi
+        # tetap lewat kartu konfirmasi yang sama (tidak ada eksekusi lewat suara).
+        consume = getattr(self._companion, "consume_turn_outcome", None)
+        outcome = consume() if callable(consume) else None
+        if outcome is not None and (outcome.proposal is not None or outcome.notice):
+            self._on_action_outcome(outcome)
         logger.info("Voice interaction completed.")
         self._avatar_worker.request_reaction(reply)  # <-- Tambahan baris reaksi avatar
 
@@ -623,6 +686,10 @@ class MainWindow(QMainWindow):
         dengan urutan `closeEvent()` sebelum v3.1 — nol perubahan urutan/
         logic, murni dipindah ke method sendiri."""
         self._autonomous_timer.stop()  # <-- v1.8: hentikan timer pengecekan otonom
+        try:
+            self._cancel_pending_action()  # v4.2: kartu yang belum dijawab = dibatalkan
+        except Exception as e:  # noqa: BLE001 — penutupan tidak boleh gagal karena ini
+            logger.warning("Pembatalan aksi menunggu saat menutup gagal: {}", e)
         # v4.1: batas sesi — catat episode (dibatasi CROSS_SESSION_SUMMARY_
         # TIMEOUT_SECONDS; LLM offline -> ringkasan deterministik seketika).
         # Dipakai bersama oleh tutup normal & restart karena lewat method ini.

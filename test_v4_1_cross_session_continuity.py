@@ -53,12 +53,6 @@ from config import constants as K
 comp_mod.CROSS_SESSION_ENABLED = True
 Companion._cross_session_enabled = True
 
-# Hermetik: config/settings.py memakai load_dotenv(override=True), jadi .env mesin (mis. Teacher
-# baru mencoba ARONA_CROSS_SESSION_ENABLED=false) akan mematikan fitur yang justru sedang diuji.
-# Di proses tes, fitur dipaksa NYALA; kasus "mati" diuji eksplisit (T06/T13), bukan lewat .env.
-comp_mod.CROSS_SESSION_ENABLED = True
-Companion._cross_session_enabled = True
-
 ROOT = Path(__file__).resolve().parent
 REAL_DB = ROOT / "database" / "memory.db"
 def sha(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest() if Path(p).exists() else None
@@ -402,7 +396,9 @@ with tempfile.TemporaryDirectory() as tmp2:
 # ---------------- T13 invariants
 from config import settings as S
 check("T13 CONVERSATION_HISTORY_MAX_MESSAGES tetap None", S.CONVERSATION_HISTORY_MAX_MESSAGES is None)
-check("T13 VERSION = 4.1.0", K.VERSION == "4.1.0")
+# v4.2: VERSION naik ke 4.2.0 (spec v4.2 §7). Invarian v4.1 = sudah >= 4.1.0 (seri 4.x);
+# kenaikan versi oleh milestone berikutnya memang disengaja, bukan pelemahan tes.
+check("T13 VERSION >= 4.1.0 (seri 4.x)", tuple(int(x) for x in K.VERSION.split(".")[:2]) >= (4, 1))
 check("T13 batas spec: LIMIT=2, TTL=7, MIN=4, MAX_CHARS=600, TIMEOUT=8.0",
       (K.CROSS_SESSION_EPISODE_LIMIT, K.CROSS_SESSION_EPISODE_TTL_DAYS, K.CROSS_SESSION_MIN_MESSAGES, K.CROSS_SESSION_EPISODE_MAX_CHARS, K.CROSS_SESSION_SUMMARY_TIMEOUT_SECONDS) == (2, 7, 4, 600, 8.0))
 def env_run(extra):

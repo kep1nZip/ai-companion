@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from google.genai import types
 
-from ai.personality import load_prompts
+from ai.personality import load_prompts, load_automation_rules
 from ai.prompt_builder import build_system_prompt
 from ai.providers.base import LanguageModelProvider, ProviderError, ProviderRateLimitError, ProviderResponseError
 from ai.providers.gemini_provider import GeminiProvider
@@ -57,7 +57,19 @@ from behavior.behavior_engine import BehaviorEngine
 from behavior.behavior_state import BehaviorState, DEFAULT_BEHAVIOR_STATE
 from vision.vision import Vision
 from vision.vision_context import VisionContext
-from config.settings import GEMINI_API_KEY, CONVERSATION_HISTORY_MAX_MESSAGES, CROSS_SESSION_ENABLED
+from config.settings import GEMINI_API_KEY, CONVERSATION_HISTORY_MAX_MESSAGES, CROSS_SESSION_ENABLED, AUTOMATION_ENABLED
+from automation import (
+    ActionExecutionResult,
+    ActionExecutor,
+    ActionProposal,
+    AutomationPolicy,
+    TurnActionOutcome,
+    looks_like_action_request,
+    parse_reply,
+    request_grounds_action,
+    strip_action_markup,
+    StreamMarkerFilter,
+)
 from config.constants import (
     MODEL_NAME, EPHEMERAL_CONTEXT_MEMORY_LIMIT, MEMORY_CANDIDATE_POOL_LIMIT, ROUTINE_TIMEZONE,
     CROSS_SESSION_EPISODE_LIMIT, CROSS_SESSION_EPISODE_TTL_DAYS, CROSS_SESSION_MIN_MESSAGES,
@@ -221,6 +233,15 @@ class Companion:
     _episode_watermark: int = 0
     _last_episode_context: Optional[list[EpisodeContext]] = None
 
+    # v4.2 — default tingkat-kelas (harness `Companion.__new__`); __init__ menimpa.
+    _automation_enabled: bool = AUTOMATION_ENABLED
+    _automation_policy: Optional[AutomationPolicy] = None
+    _automation_executor: Optional[ActionExecutor] = None
+    _automation_rules_cache: Optional[str] = None
+    _issued_actions: Optional[dict] = None
+    _turn_outcome: Optional[TurnActionOutcome] = None
+    _last_action_status: str = ""
+
     def __init__(
         self,
         vision: Optional[Vision] = None,
@@ -231,6 +252,7 @@ class Companion:
         memory_provider: Optional[LanguageModelProvider] = None,
         ai_model_name: Optional[str] = None,
         memory_model_name: Optional[str] = None,
+        enable_automation: Optional[bool] = None,
     ):
         prompts = load_prompts()
         system_prompt = build_system_prompt(prompts)
@@ -334,6 +356,11 @@ class Companion:
         self._episode_watermark = 0
         self._episode_threads: list[threading.Thread] = []
         self._last_episode_context = None
+        # v4.2 — Safe Desktop Automation. None -> ikuti ARONA_AUTOMATION_ENABLED
+        # (CLI main.py mengirim False: tidak ada GUI untuk konfirmasi).
+        self._automation_enabled = AUTOMATION_ENABLED if enable_automation is None else bool(enable_automation)
+        self._issued_actions = {}
+        self._turn_outcome = None
         # v2.1 — Async Memory Extraction: MemoryExtractor & MemoryManager
         # TIDAK berubah sama sekali (v2.1 Rule 2/3) — cuma DIPANGGIL secara
         # berbeda sekarang, lewat worker background ini alih-alih inline di
@@ -372,6 +399,7 @@ class Companion:
         jalur tidak bisa menyimpang): tambah pesan Teacher, update behavior,
         Routine/Initiative, lalu `_build_contents()`. Isi PERSIS yang dulu
         ada di awal `chat()`; tidak ada percabangan per-provider."""
+        self._turn_outcome = None  # v4.2: hasil aksi giliran lalu tak boleh terbawa
         self._conversation.add_user_message(user_input)
         logger.info("Teacher: {}", user_input)
 
@@ -403,10 +431,17 @@ class Companion:
         reply: str,
         routine_event: Optional[RoutineEvent],
         decision_result: Optional[DecisionResult],
-    ) -> None:
+    ) -> str:
         """v4.0 — Finalisasi giliran BERSAMA `chat()`/`chat_stream()`; dipanggil
         TEPAT SEKALI, hanya setelah balasan LENGKAP & valid. Isi PERSIS yang
-        dulu ada di dalam `try` dan setelah `except` di `chat()`."""
+        dulu ada di dalam `try` dan setelah `except` di `chat()`.
+
+        v4.2: tag `[ACTION_PROPOSAL: ...]` dibuang DULU (Conversation, log,
+        bubble & TTS hanya melihat prosa bersih) dan proposal divalidasi
+        policy; hasilnya disimpan sebagai `TurnActionOutcome` untuk diambil
+        pemanggil lewat `consume_turn_outcome()`. Tidak ada eksekusi OS di sini.
+        Mengembalikan teks bersih."""
+        reply = self._resolve_reply_actions(reply, user_input)
         self._conversation.add_assistant_message(reply)
         logger.info("{} Reply", self._ai_provider_name.capitalize())
         logger.info("Arona: {}", reply)
@@ -432,6 +467,146 @@ class Companion:
         # hasilnya (submit() di MemoryExtractionWorker return seketika).
         # v4.0 §4.1: untuk stream, ini hanya dipanggil setelah balasan LENGKAP.
         self._schedule_memory_extraction(user_input)
+        return reply
+
+    # ------------------------------------------------------------------
+    # v4.2 — Safe Desktop Automation (proposal -> validasi -> konfirmasi GUI
+    # -> eksekusi). Companion hanya orkestrator; parser/policy/executor ada di
+    # paket `automation/` (tanpa Qt, tanpa LLM). TIDAK ADA eksekusi otomatis.
+    # ------------------------------------------------------------------
+    _ACTION_ONLY_REPLY = "Baik, Teacher. Aku siapkan aksinya — mohon dikonfirmasi dulu ya."
+    _ACTION_REFUSED_REPLY = "Maaf, Teacher, aku tidak bisa melakukan itu."
+    _MAX_ISSUED_ACTIONS = 10
+
+    def _get_automation_policy(self) -> AutomationPolicy:
+        if self._automation_policy is None:
+            self._automation_policy = AutomationPolicy.from_settings()
+        self._automation_policy.enabled = self._automation_enabled  # kill switch selalu sinkron
+        return self._automation_policy
+
+    def _get_automation_executor(self) -> ActionExecutor:
+        if self._automation_executor is None:
+            self._automation_executor = ActionExecutor(self._get_automation_policy())
+        return self._automation_executor
+
+    def _issued(self) -> dict:
+        if self._issued_actions is None:
+            self._issued_actions = {}
+        return self._issued_actions
+
+    def _automation_rules_text(self) -> str:
+        """Teks aturan proposal untuk chat normal; kosong bila kill switch mati."""
+        if not self._automation_enabled:
+            return ""
+        if self._automation_rules_cache is None:
+            template = load_automation_rules()
+            if template:
+                policy = self._get_automation_policy()
+                apps = ", ".join(sorted(policy.allowed_apps))
+                commands = ", ".join(f'"{" ".join(c)}"' for c in policy.allowed_commands)
+                template = template.replace("{allowed_apps}", apps).replace("{allowed_commands}", commands)
+            else:
+                # Gagal-diam membuat Arona tak pernah mengajukan aksi tanpa jejak: beri peringatan jelas.
+                logger.warning(
+                    "Automation aktif tetapi prompts/automation_rules.txt tidak terbaca/kosong: "
+                    "Arona tidak akan diminta mengajukan aksi desktop. Pastikan file itu ada di folder prompts/."
+                )
+            self._automation_rules_cache = template
+        return self._automation_rules_cache
+
+    def _resolve_reply_actions(self, raw_reply: str, user_input: str = "") -> str:
+        """Buang tag proposal dari balasan, validasi proposal (policy), simpan
+        `TurnActionOutcome`. Mengembalikan teks bersih (tak pernah kosong)."""
+        parsed = parse_reply(raw_reply)
+        clean = parsed.clean_text
+        proposal: Optional[ActionProposal] = None
+        notice = ""
+
+        if parsed.markup_found:
+            if not self._automation_enabled:
+                logger.warning("Automation: tag proposal diabaikan (ARONA_AUTOMATION_ENABLED=false).")
+            elif not looks_like_action_request(user_input):
+                # Teacher tidak meminta aksi (mis. hanya berterima kasih): model kecil kadang menyalin
+                # contoh tag. Dibuang tanpa kartu & tanpa catatan.
+                logger.warning("Automation: tag proposal TANPA permintaan eksplisit Teacher diabaikan.")
+            elif parsed.proposal is None:
+                logger.warning("Automation: proposal tidak valid ditolak: {}", parsed.error)
+                notice = "Arona mencoba mengajukan aksi, tetapi formatnya tidak valid — tidak ada yang dijalankan."
+            else:
+                raw = parsed.proposal
+                validation = self._get_automation_policy().validate(raw)
+                logger.info(
+                    "Automation proposal: id={} type={} allowed={} alasan={}",
+                    raw.action_id, raw.action_type, validation.allowed, validation.reason,
+                )
+                if validation.allowed and not request_grounds_action(raw, user_input, self._get_automation_policy().allowed_apps):
+                    logger.warning("Automation: proposal {} tidak disebut di pesan Teacher, diabaikan.", raw.action_type)
+                    notice = "Arona belum yakin aksi apa yang kamu minta, jadi tidak ada yang disiapkan. Coba sebut nama aplikasi/targetnya."
+                elif validation.allowed:
+                    # Yang ditampilkan & disetujui = bentuk TERNORMALISASI
+                    # (mis. open_app notepad -> notepad.exe, folder -> path absolut).
+                    proposal = ActionProposal(
+                        action_id=raw.action_id,
+                        action_type=raw.action_type,
+                        target=validation.normalized_target,
+                        args=validation.normalized_args,
+                        reason=raw.reason,
+                    )
+                    issued = self._issued()
+                    issued[proposal.action_id] = proposal
+                    while len(issued) > self._MAX_ISSUED_ACTIONS:
+                        issued.pop(next(iter(issued)))
+                else:
+                    notice = f"Aksi itu di luar daftar aman Arona, jadi tidak dijalankan. ({validation.reason})"
+
+        if not clean.strip():
+            clean = self._ACTION_ONLY_REPLY if proposal is not None else self._ACTION_REFUSED_REPLY
+        self._turn_outcome = TurnActionOutcome(clean, proposal, notice)
+        return clean
+
+    def consume_turn_outcome(self) -> Optional[TurnActionOutcome]:
+        """Ambil (dan kosongkan) hasil aksi giliran terakhir: teks bersih,
+        proposal tervalidasi yang menunggu konfirmasi, atau catatan blokir."""
+        outcome, self._turn_outcome = self._turn_outcome, None
+        return outcome
+
+    def execute_approved_action(self, proposal: ActionProposal) -> ActionExecutionResult:
+        """Dipanggil HANYA setelah Teacher menekan Jalankan. Hanya proposal yang
+        pernah diterbitkan `_resolve_reply_actions` (tervalidasi) dan belum
+        diproses yang bisa dieksekusi — SEKALI saja; executor memvalidasi ulang."""
+        issued = self._issued()
+        stored = issued.get(proposal.action_id)
+        if stored is None or stored != proposal:
+            # Persetujuan palsu/usang/dimodifikasi: ditolak TANPA menghapus
+            # proposal sah yang masih menunggu (tak bisa dipakai untuk membakarnya).
+            logger.warning("Automation: persetujuan ditolak (id={} tidak menunggu/tidak cocok).", proposal.action_id)
+            return ActionExecutionResult(
+                False, proposal.action_type, "Aksi ini tidak lagi menunggu persetujuan (sudah diproses atau tidak dikenal)."
+            )
+        del issued[proposal.action_id]  # sekali pakai: setelah ini tak bisa disetujui ulang
+        if not self._automation_enabled:
+            return ActionExecutionResult(False, proposal.action_type, "Otomasi desktop sedang dimatikan.")
+        logger.info("Automation: DISETUJUI Teacher id={} type={}", stored.action_id, stored.action_type)
+        result = self._get_automation_executor().execute(stored)
+        self._last_action_status = f"{stored.action_type}: {'ok' if result.success else 'gagal'}"
+        logger.info("Automation hasil: id={} sukses={} pesan={}", stored.action_id, result.success, result.message)
+        return result
+
+    def reject_action_proposal(self, proposal: ActionProposal) -> bool:
+        """Teacher menolak/mengabaikan proposal: dibuang, nol panggilan OS."""
+        existed = self._issued().pop(proposal.action_id, None) is not None
+        self._last_action_status = f"{proposal.action_type}: ditolak"
+        logger.info("Automation: DITOLAK/dibatalkan id={} type={} (menunggu={})", proposal.action_id, proposal.action_type, existed)
+        return existed
+
+    def get_automation_status(self) -> dict:
+        """Read-only (untuk observabilitas): tanpa kontrol eksekusi."""
+        return {
+            "automation_enabled": self._automation_enabled,
+            "rules_loaded": bool(self._automation_rules_text()),
+            "pending_actions": len(self._issued()),
+            "last_action_status": self._last_action_status,
+        }
 
     def _translate_provider_error(self, error: ProviderError) -> Exception:
         """v4.0 — Pemetaan exception provider -> exception Companion, BERSAMA
@@ -460,8 +635,7 @@ class Companion:
         except ProviderError as e:
             raise self._translate_provider_error(e) from e
 
-        self._finalize_turn(user_input, reply, routine_event, decision_result)
-        return reply
+        return self._finalize_turn(user_input, reply, routine_event, decision_result)
 
     def _provider_stream(self, contents: list[types.Content]) -> Iterator[str]:
         """v4.0 — Potongan teks dari provider aktif. Provider/test double
@@ -496,6 +670,7 @@ class Companion:
         contents, routine_event, decision_result = self._prepare_turn(user_input)
 
         parts: list[str] = []
+        marker_filter = StreamMarkerFilter()  # v4.2: tag aksi tak pernah tampil di bubble streaming
         completed = False  # balasan lengkap & valid -> boleh difinalisasi
         settled = False    # pesan Teacher sudah di-rollback oleh _translate_provider_error
         try:
@@ -506,7 +681,13 @@ class Companion:
                     if not delta:
                         continue
                     parts.append(delta)
-                    yield delta
+                    visible = marker_filter.feed(delta)
+                    if visible:
+                        yield visible
+
+            tail = marker_filter.flush()
+            if tail:
+                yield tail
 
             reply = "".join(parts)
             if not reply.strip():
@@ -570,6 +751,13 @@ class Companion:
         try:
             logger.info("{} Request (Autonomous)", self._ai_provider_name.capitalize())
             reply = self._timed("gemini", lambda: self._gemini.generate(contents))
+            # v4.2: alur autonomous TIDAK PERNAH memproses aksi desktop. Bila
+            # model tetap menulis tag, markup dibuang (tanpa dibentuk jadi
+            # proposal) supaya tidak bocor ke bubble/TTS.
+            reply = strip_action_markup(reply)
+            if not reply.strip():
+                logger.warning("Balasan autonomous kosong setelah markup aksi dibuang, tetap diam.")
+                return None
             self._conversation.add_assistant_message(reply)
             logger.info("{} Reply (Autonomous)", self._ai_provider_name.capitalize())
             logger.info("Arona (Autonomous): {}", reply)
@@ -617,6 +805,7 @@ class Companion:
             logger.warning("Finalisasi sesi saat clear gagal, clear tetap dilanjutkan: {}", e)
         self._conversation.clear()
         self._episode_watermark = 0
+        self._issued().clear()  # v4.2: aksi yang belum disetujui tidak ikut ke sesi baru
         logger.info("Conversation history cleared.")
 
     # ---------- Session Episodes (v4.1) ----------
@@ -1539,6 +1728,19 @@ class Companion:
             self._last_memory_context_text = ""
 
         contents.extend(history)
+
+        # v4.2 — aturan proposal aksi desktop: HANYA chat normal (method ini),
+        # TIDAK PERNAH `_build_autonomous_contents`, dan hanya bila
+        # ARONA_AUTOMATION_ENABLED=True. Ditaruh tepat setelah riwayat dan
+        # SEBELUM note v3.3 (reference) & v3.7 (feedback repair): kontrak
+        # v3.3/v3.7 menuntut note itu tetap paling dekat dengan titik
+        # generasi. TIDAK ikut system prompt statis karena provider yang sama
+        # dipakai alur autonomous.
+        # Hanya bila pesan Teacher terdengar seperti permintaan aksi: pada obrolan biasa blok ini (dengan
+        # contoh tag) tak boleh menjadi Content terakhir yang dilihat model kecil (terbukti memancing tag liar).
+        rules_text = self._automation_rules_text() if looks_like_action_request(user_input) else ""
+        if rules_text:
+            contents.append(types.Content(role="user", parts=[types.Part(text=rules_text)]))
 
         # v3.3 Phase 2/4 hotfix ROUND 2 (Teacher konfirmasi: setelah hotfix
         # round 1 — reinforcement note abstrak di posisi akhir `contents` —

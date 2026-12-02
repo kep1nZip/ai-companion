@@ -237,6 +237,30 @@ QFrame#aronaBubble QLabel {
     background: transparent;
 }
 
+/* ---------- Kartu konfirmasi aksi desktop (v4.2) ---------- */
+QFrame#actionCard {
+    background-color: @SURFACE@;
+    border: 1px solid @VIOLET@;
+    border-radius: 12px;
+    margin: 0px 16px 6px 16px;
+}
+QFrame#actionCard QLabel {
+    background: transparent;
+    color: @WHITE@;
+}
+QFrame#actionCard QLabel#actionCardTitle {
+    color: @SKY@;
+    font-weight: 700;
+}
+QPushButton#actionRejectButton {
+    background-color: @SURFACE_HI@;
+    color: @WHITE@;
+    border: 1px solid @BORDER_HI@;
+}
+QPushButton#actionRejectButton:hover {
+    background-color: @BORDER_HI@;
+}
+
 QWidget#inputRow {
     background-color: @BG_DEEP@;
     border-top: 1px solid @BORDER@;

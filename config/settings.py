@@ -78,6 +78,16 @@ INITIATIVE_ENABLED = os.getenv("ARONA_INITIATIVE_ENABLED", "true").strip().lower
 # disuntik ke konteks (tabel session_episodes tetap ada tapi tidak disentuh).
 CROSS_SESSION_ENABLED = os.getenv("ARONA_CROSS_SESSION_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 
+# v4.2 — Safe Desktop Automation menyala/mati (kill switch). Default: nyala.
+# "0/false/no/off" = mati: aturan proposal aksi TIDAK disuntik ke prompt dan
+# tag [ACTION_PROPOSAL: ...] yang tersasar diabaikan (tidak pernah dieksekusi).
+AUTOMATION_ENABLED = os.getenv("ARONA_AUTOMATION_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
+# v4.2 — Tambahan aplikasi allowlist, format `kunci:executable,kunci:executable`
+# (mis. `code:code,wt:wt.exe`). Di-parse & divalidasi oleh
+# automation.policy.parse_allowed_apps (entri tak valid dilewati).
+AUTOMATION_ALLOWED_APPS_RAW = os.getenv("ARONA_ALLOWED_APPS", "")
+
 # Batas jumlah token yang boleh di-generate Local untuk CHAT UTAMA. Sebelumnya
 # TIDAK ADA batas: saat model 8B jatuh ke loop pengulangan (log LM Studio
 # 2026-10-16: 2.629 token berulang), generasi jalan terus sampai timeout 120s

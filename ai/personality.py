@@ -14,6 +14,13 @@ _FILES = {
 }
 
 
+# v4.2 — aturan proposal aksi desktop. SENGAJA TIDAK di `_FILES`/system prompt:
+# system prompt dibuat sekali per provider dan dipakai juga oleh alur
+# autonomous, sedangkan aturan ini hanya boleh ada di chat normal (disuntik
+# per giliran oleh Companion, hanya saat ARONA_AUTOMATION_ENABLED=True).
+AUTOMATION_RULES_FILE = "automation_rules.txt"
+
+
 class PromptLoadError(Exception):
     """Terjadi saat file prompt wajib gagal dimuat."""
 
@@ -36,3 +43,12 @@ def load_prompts() -> dict[str, str]:
             ) from e
 
     return prompts
+
+
+def load_automation_rules() -> str:
+    """Template aturan proposal aksi (kosong bila file tidak ada/tak terbaca —
+    fitur otomasi lalu hanya tidak diminta dari model, tidak ada crash)."""
+    try:
+        return (PROMPTS_DIR / AUTOMATION_RULES_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""

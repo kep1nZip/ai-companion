@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtCore import Qt, QTimer, QSize, Signal
 from PySide6.QtGui import QPixmap, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QScrollArea,
@@ -13,8 +13,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QFrame,
+    QPushButton,
     QSizePolicy,
 )
+
+from automation.action_types import ACTION_LABELS, ActionProposal, format_action_summary
 
 AVATAR_DIR = Path(__file__).resolve().parent.parent / "assets" / "avatar"
 AVATAR_SIZE = 40
@@ -123,6 +126,102 @@ class ChatBubble(QFrame):
 
     def set_timestamp_visible(self, visible: bool) -> None:
         self._time_label.setVisible(visible)
+
+
+class ActionConfirmCard(QFrame):
+    """v4.2 — Kartu konfirmasi aksi desktop (gerbang eksplisit sebelum OS).
+
+    Menampilkan jenis aksi, target PERSIS yang akan dijalankan (bentuk
+    ternormalisasi dari policy), dan alasan dari Arona. Tidak ada eksekusi di
+    sini: kartu hanya memancarkan `approved(proposal)` / `rejected(proposal)`.
+    Semua label PlainText (teks dari LLM tidak boleh ditafsir sebagai HTML)."""
+
+    approved = Signal(object)
+    rejected = Signal(object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("actionCard")
+        self._proposal: Optional[ActionProposal] = None
+
+        self._title = QLabel("Arona ingin menjalankan aksi ini. Izinkan?")
+        self._title.setObjectName("actionCardTitle")
+        self._title.setTextFormat(Qt.PlainText)
+
+        self._type_label = QLabel()
+        self._target_label = QLabel()
+        self._reason_label = QLabel()
+        for label in (self._type_label, self._target_label, self._reason_label):
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            label.setObjectName("actionCardBody")
+
+        self._approve_button = QPushButton("Jalankan")
+        self._approve_button.setObjectName("actionApproveButton")
+        self._approve_button.setCursor(Qt.PointingHandCursor)
+        self._approve_button.clicked.connect(self._on_approve)
+
+        self._reject_button = QPushButton("Tolak")
+        self._reject_button.setObjectName("actionRejectButton")
+        self._reject_button.setCursor(Qt.PointingHandCursor)
+        self._reject_button.clicked.connect(self._on_reject)
+
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 4, 0, 0)
+        buttons.setSpacing(10)
+        buttons.addStretch()
+        buttons.addWidget(self._reject_button)
+        buttons.addWidget(self._approve_button)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(4)
+        layout.addWidget(self._title)
+        layout.addWidget(self._type_label)
+        layout.addWidget(self._target_label)
+        layout.addWidget(self._reason_label)
+        layout.addLayout(buttons)
+
+        self.hide()
+
+    # ---- state ----
+    def proposal(self) -> Optional[ActionProposal]:
+        return self._proposal
+
+    def has_pending(self) -> bool:
+        return self._proposal is not None
+
+    def show_proposal(self, proposal: ActionProposal) -> None:
+        self._proposal = proposal
+        self._type_label.setText("Aksi: " + ACTION_LABELS.get(proposal.action_type, proposal.action_type))
+        self._target_label.setText("Target: " + format_action_summary(proposal))
+        reason = proposal.reason.strip()
+        self._reason_label.setText("Alasan: " + reason if reason else "")
+        self._reason_label.setVisible(bool(reason))
+        self._approve_button.setEnabled(True)
+        self._reject_button.setEnabled(True)
+        self.show()
+
+    def dismiss(self) -> Optional[ActionProposal]:
+        """Sembunyikan kartu TANPA memancarkan sinyal; kembalikan proposal
+        yang sedang menunggu (atau None). Pemanggil yang memutuskan nasibnya."""
+        proposal, self._proposal = self._proposal, None
+        self._approve_button.setEnabled(False)
+        self._reject_button.setEnabled(False)
+        self.hide()
+        return proposal
+
+    # ---- klik ----
+    def _on_approve(self) -> None:
+        proposal = self.dismiss()  # tombol langsung nonaktif -> tak bisa klik dua kali
+        if proposal is not None:
+            self.approved.emit(proposal)
+
+    def _on_reject(self) -> None:
+        proposal = self.dismiss()
+        if proposal is not None:
+            self.rejected.emit(proposal)
 
 
 class ChatArea(QScrollArea):

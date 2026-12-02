@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -53,6 +53,58 @@ CROSS_SESSION_EPISODE_RETENTION_MAX_ROWS = 50
 CROSS_SESSION_PROMPT_MAX_MESSAGES = 12
 CROSS_SESSION_PROMPT_MESSAGE_MAX_CHARS = 300
 CROSS_SESSION_MAX_TOPICS = 5
+
+# ---------------------------------------------------------------------------
+# v4.2 — Safe Desktop Automation (automation/). SEMUA aksi OS hanya lewat
+# allowlist deterministik + konfirmasi eksplisit Teacher di GUI.
+# ---------------------------------------------------------------------------
+AUTOMATION_ENABLED_DEFAULT = True
+AUTOMATION_COMMAND_TIMEOUT_SECONDS = 10.0   # batas waktu run_safe_command
+AUTOMATION_MAX_CLIPBOARD_CHARS = 4000       # batas teks clipboard_write (& tampilan clipboard_read)
+AUTOMATION_MAX_URL_CHARS = 2048
+AUTOMATION_MAX_OUTPUT_CHARS = 2000          # output perintah yang ditampilkan ke chat
+AUTOMATION_MAX_REASON_CHARS = 200           # alasan dari LLM yang ditampilkan di kartu konfirmasi
+
+# Nama aplikasi (huruf kecil) -> executable. Tambahan lewat .env
+# `ARONA_ALLOWED_APPS=code:code,wt:wt.exe`. Path/executable lain dari output
+# LLM DITOLAK kecuali dipetakan di sini.
+AUTOMATION_DEFAULT_ALLOWED_APPS: dict[str, str] = {
+    "notepad": "notepad.exe",
+    "calculator": "calc.exe",
+    "calc": "calc.exe",
+    "explorer": "explorer.exe",
+}
+
+# Interpreter/shell yang TIDAK PERNAH boleh jadi target open_app, bahkan bila
+# Teacher tak sengaja memetakannya di .env (shell=False + tanpa shell bebas).
+AUTOMATION_FORBIDDEN_EXECUTABLES: tuple[str, ...] = (
+    "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "wsl",
+    "wscript", "cscript", "mshta", "rundll32", "regsvr32",
+)
+
+# Perintah baca-saja yang boleh lewat run_safe_command: argv HARUS persis
+# sama dengan salah satu tuple ini (tanpa argumen tambahan/pola bebas).
+AUTOMATION_ALLOWED_COMMANDS: tuple[tuple[str, ...], ...] = (
+    ("git", "status"),
+    ("git", "status", "--short"),
+    ("git", "branch"),
+    ("git", "diff", "--stat"),
+    ("git", "log", "-n", "5"),
+    ("python", "--version"),
+)
+
+# Akar sistem yang tak boleh dibuka lewat open_folder. Dicocokkan pada SEMUA
+# huruf drive (C:, D:, ...) dan sebagai prefix (subfolder ikut ditolak).
+AUTOMATION_BLOCKED_SYSTEM_PATHS: tuple[str, ...] = (
+    "/windows",
+    "/program files",
+    "/program files (x86)",
+    "/programdata",
+)
+# Akar POSIX yang ditolak (jaga-jaga bila dijalankan di non-Windows).
+AUTOMATION_BLOCKED_POSIX_PATHS: tuple[str, ...] = (
+    "/", "/etc", "/usr", "/bin", "/sbin", "/boot", "/dev", "/proc", "/sys", "/lib",
+)
 
 LOG_DIR = "logs"
 LOG_FILE = "app.log"

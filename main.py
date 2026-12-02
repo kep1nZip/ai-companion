@@ -37,6 +37,8 @@ def main() -> None:
         memory_provider=memory_provider,
         ai_model_name=ai_model_name,
         memory_model_name=memory_model_name,
+        # v4.2: CLI tidak punya gerbang konfirmasi GUI -> otomasi desktop mati.
+        enable_automation=False,
     )
     print("Prompt berhasil dimuat.")
     print(f"{APP_NAME} siap, Teacher.\n")

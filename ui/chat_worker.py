@@ -22,6 +22,9 @@ class ChatWorker(QThread):
 
     chunk_received = Signal(str)
     result_ready = Signal(str)
+    # v4.2: hasil aksi desktop giliran ini (TurnActionOutcome) — dipancarkan
+    # SETELAH result_ready, hanya bila ada proposal tervalidasi atau catatan blokir.
+    action_outcome = Signal(object)
     error_occurred = Signal(str, bool)  # (pesan, is_rate_limit)
 
     def __init__(self, companion: Companion, user_input: str):
@@ -46,7 +49,18 @@ class ChatWorker(QThread):
 
             if pending:
                 self.chunk_received.emit("".join(pending))
-            self.result_ready.emit("".join(parts))
+
+            # v4.2: teks akhir = teks bersih dari Companion (tag aksi sudah
+            # dibuang; dipakai bubble, TTS & avatar). Test double tanpa
+            # `consume_turn_outcome` jatuh ke teks yang di-stream apa adanya.
+            final_text = "".join(parts)
+            consume = getattr(self._companion, "consume_turn_outcome", None)
+            outcome = consume() if callable(consume) else None
+            if outcome is not None and getattr(outcome, "clean_reply", ""):
+                final_text = outcome.clean_reply
+            self.result_ready.emit(final_text)
+            if outcome is not None and (outcome.proposal is not None or outcome.notice):
+                self.action_outcome.emit(outcome)
 
         except RateLimitError:
             self.error_occurred.emit(
