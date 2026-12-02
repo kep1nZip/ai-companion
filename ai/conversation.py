@@ -23,6 +23,25 @@ class Conversation:
             types.Content(role="model", parts=[types.Part(text=text)])
         )
 
+    def append_to_last_assistant_message(self, text: str) -> bool:
+        """v4.3 — Tempelkan catatan ke pesan `model` TERAKHIR (in place), tanpa
+        menambah pesan baru: peran user/model tetap bergantian, dan tidak ada
+        giliran `user` palsu yang bisa mengotori pembacaan anchor/intent.
+        Return False bila belum ada pesan model (atau riwayat berubah bersamaan)."""
+        for i in range(len(self._history) - 1, -1, -1):
+            content = self._history[i]
+            if content.role != "model":
+                continue
+            old = (content.parts[0].text or "") if content.parts else ""
+            try:
+                self._history[i] = types.Content(
+                    role="model", parts=[types.Part(text=(old + "\n\n" + text) if old else text)]
+                )
+            except IndexError:
+                return False
+            return True
+        return False
+
     def rollback_last_message(self) -> None:
         if self._history:
             self._history.pop()

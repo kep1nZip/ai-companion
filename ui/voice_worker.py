@@ -32,4 +32,4 @@ class VoiceWorker(QThread):
             self.error_occurred.emit(str(e))
 
         except Exception as e:
-            self.error_occurred.emit(f"Terjadi kesalahan tak terduga, Teacher... {e}")
+            self.error_occurred.emit(f"Terjadi kesalahan tak terduga... {e}")

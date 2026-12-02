@@ -95,12 +95,12 @@ class VoiceManager:
         except Exception as e:
             self._set_state(VoiceState.IDLE)
             logger.exception("STT failed: {}", e)
-            raise VoiceError("Arona tidak bisa mendengar dengan jelas, Teacher...") from e
+            raise VoiceError("Arona tidak bisa mendengar dengan jelas...") from e
 
         if not user_text:
             self._set_state(VoiceState.IDLE)
             logger.warning("STT returned empty text.")
-            raise VoiceError("Arona tidak menangkap suara apa pun, coba lagi ya, Teacher.")
+            raise VoiceError("Arona tidak menangkap suara apa pun, coba lagi ya.")
 
         logger.info("STT success: {}", user_text)
 
@@ -114,7 +114,7 @@ class VoiceManager:
             ) from e
         except CompanionError as e:
             self._set_state(VoiceState.IDLE)
-            raise VoiceError(f"(Eh?) Ada masalah sistem, Teacher... {e}") from e
+            raise VoiceError(f"(Eh?) Maaf, terjadi gangguan saat memproses pesan... Error: {e}") from e
 
         self._speak(reply)
         return user_text, reply

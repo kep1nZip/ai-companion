@@ -74,6 +74,7 @@ from config.constants import (
     MODEL_NAME, EPHEMERAL_CONTEXT_MEMORY_LIMIT, MEMORY_CANDIDATE_POOL_LIMIT, ROUTINE_TIMEZONE,
     CROSS_SESSION_EPISODE_LIMIT, CROSS_SESSION_EPISODE_TTL_DAYS, CROSS_SESSION_MIN_MESSAGES,
     CROSS_SESSION_SUMMARY_TIMEOUT_SECONDS, CROSS_SESSION_INJECT_MAX_HISTORY_MESSAGES,
+    AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS,
 )
 from ai.episode_memory import EpisodeContext, summarize_session
 from config.logger import logger
@@ -585,19 +586,79 @@ class Companion:
             )
         del issued[proposal.action_id]  # sekali pakai: setelah ini tak bisa disetujui ulang
         if not self._automation_enabled:
-            return ActionExecutionResult(False, proposal.action_type, "Otomasi desktop sedang dimatikan.")
+            off = ActionExecutionResult(False, proposal.action_type, "Otomasi desktop sedang dimatikan.")
+            self._record_action_outcome(stored, status="gagal", message=off.message)
+            return off
         logger.info("Automation: DISETUJUI Teacher id={} type={}", stored.action_id, stored.action_type)
         result = self._get_automation_executor().execute(stored)
         self._last_action_status = f"{stored.action_type}: {'ok' if result.success else 'gagal'}"
         logger.info("Automation hasil: id={} sukses={} pesan={}", stored.action_id, result.success, result.message)
+        self._record_action_outcome(
+            stored, status="berhasil" if result.success else "gagal", message=result.message, output=result.output
+        )
         return result
 
-    def reject_action_proposal(self, proposal: ActionProposal) -> bool:
-        """Teacher menolak/mengabaikan proposal: dibuang, nol panggilan OS."""
+    def reject_action_proposal(self, proposal: ActionProposal, *, explicit: bool = True) -> bool:
+        """Teacher menolak/mengabaikan proposal: dibuang, nol panggilan OS.
+        v4.3: bila proposal memang sedang menunggu, faktanya dicatat ke
+        Conversation (`explicit=True` = klik Tolak; False = dibatalkan otomatis
+        karena Teacher lanjut mengetik/clear tanpa menjawab kartu)."""
         existed = self._issued().pop(proposal.action_id, None) is not None
         self._last_action_status = f"{proposal.action_type}: ditolak"
         logger.info("Automation: DITOLAK/dibatalkan id={} type={} (menunggu={})", proposal.action_id, proposal.action_type, existed)
+        if existed:
+            self._record_action_outcome(proposal, status="ditolak" if explicit else "dibatalkan")
         return existed
+
+    # ---------- Action feedback loop (v4.3) ----------
+
+    _CONTEXT_TARGET_MAX_CHARS = 120
+    _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+    @classmethod
+    def _sanitize_action_text(cls, text: str, limit: int) -> str:
+        """Bersihkan teks tak tepercaya (output perintah/pesan) sebelum masuk
+        konteks LLM: tanpa karakter kontrol, tanpa markup aksi (cegah prompt
+        injection mis. dari pesan commit), baris kosong berlebih dirapikan,
+        lalu dipotong ke `limit` + penanda."""
+        text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+        text = cls._CONTROL_CHARS_RE.sub("", text)
+        text = strip_action_markup(text)
+        text = re.sub(r"ACTION_PROPOSAL", "ACTION-PROPOSAL", text, flags=re.IGNORECASE)
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+        if len(text) > limit:
+            text = text[:limit].rstrip() + "... [output dipotong]"
+        return text
+
+    def _record_action_outcome(self, proposal: ActionProposal, *, status: str, message: str = "", output: str = "") -> None:
+        """v4.3 — Catat fakta hasil aksi desktop ke Conversation sebagai catatan
+        yang ditempel pada pesan Arona yang mengusulkannya. TIDAK memicu
+        MemoryExtractor, TIDAK memanggil LLM, bukan giliran `user` (tak
+        terbaca intent/anchor). Tidak pernah melempar: jalur aksi tetap aman."""
+        try:
+            full_target = " ".join(x for x in (proposal.target, *proposal.args) if x)
+            target = self._sanitize_action_text(full_target, self._CONTEXT_TARGET_MAX_CHARS).replace("\n", " ")
+            if status == "berhasil":
+                head = "BERHASIL dijalankan"
+            elif status == "gagal":
+                head = "GAGAL dijalankan"
+            elif status == "ditolak":
+                head = "DITOLAK oleh Teacher (klik Tolak) dan TIDAK dijalankan"
+            else:
+                head = "DIBATALKAN tanpa dijawab (Teacher lanjut ke hal lain) dan TIDAK dijalankan"
+            lines = [f"[Catatan sistem (hasil aksi desktop, bukan pesan Teacher): aksi {proposal.action_type}"
+                     + (f" pada \"{target}\"" if target else "") + f" {head}."]
+            msg = self._sanitize_action_text(message, 300)
+            if msg:
+                lines.append(f"Pesan: {msg}")
+            out = self._sanitize_action_text(output, AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS)
+            if out:
+                lines.append("Output:\n" + out)
+            note = "\n".join(lines) + "]"
+            if not self._conversation.append_to_last_assistant_message(note):
+                logger.info("Automation: catatan hasil aksi tidak dicatat (belum ada pesan Arona).")
+        except Exception as e:  # noqa: BLE001 — pencatatan tidak boleh menggagalkan aksi
+            logger.warning("Automation: gagal mencatat hasil aksi ke konteks: {}", e)
 
     def get_automation_status(self) -> dict:
         """Read-only (untuk observabilitas): tanpa kontrol eksekusi."""
@@ -1320,7 +1381,15 @@ class Companion:
         self._memory_manager.delete_memory(memory_id)
 
     def clear_memories(self) -> None:
+        """v4.3 — Hapus SEMUA memori jangka panjang: tabel `memories` DAN
+        `session_episodes`, cache konteks episode, dan jangan menghidupkan
+        kembali riwayat sebelum-clear sebagai episode saat finalize_session."""
+        for t in list(getattr(self, "_episode_threads", None) or []):
+            t.join(timeout=CROSS_SESSION_SUMMARY_TIMEOUT_SECONDS)  # jangan sampai episode lama ditulis SETELAH clear
         self._memory_manager.clear_all()
+        self._memory_manager.clear_session_episodes()
+        self._last_episode_context = None
+        self._episode_watermark = len(self._conversation.get_history())
 
     # ---------- Behavior ----------
 

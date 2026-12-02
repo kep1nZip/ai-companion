@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.2.0"
+VERSION = "4.3.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -64,6 +64,7 @@ AUTOMATION_MAX_CLIPBOARD_CHARS = 4000       # batas teks clipboard_write (& tamp
 AUTOMATION_MAX_URL_CHARS = 2048
 AUTOMATION_MAX_OUTPUT_CHARS = 2000          # output perintah yang ditampilkan ke chat
 AUTOMATION_MAX_REASON_CHARS = 200           # alasan dari LLM yang ditampilkan di kartu konfirmasi
+AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS = 800   # v4.3: batas output aksi yang dicatat ke Conversation
 
 # Nama aplikasi (huruf kecil) -> executable. Tambahan lewat .env
 # `ARONA_ALLOWED_APPS=code:code,wt:wt.exe`. Path/executable lain dari output

@@ -425,7 +425,7 @@ class MainWindow(QMainWindow):
         pesan baru, /clear, dan penutupan jendela."""
         proposal = self._action_card.dismiss()
         if proposal is not None:
-            self._companion.reject_action_proposal(proposal)
+            self._companion.reject_action_proposal(proposal, explicit=False)
             logger.info("Aksi menunggu dibatalkan otomatis: id={}", proposal.action_id)
 
     def _handle_speech_toggle(self) -> None:

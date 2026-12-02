@@ -784,7 +784,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # ================= T13 invarian riwayat, DB, arsitektur =================
     check("T13 CONVERSATION_HISTORY_MAX_MESSAGES tetap None", comp_mod.CONVERSATION_HISTORY_MAX_MESSAGES is None)
-    check("T13 VERSION = 4.2.0", K.VERSION == "4.2.0")
+    check("T13 VERSION >= 4.2.0", tuple(int(x) for x in K.VERSION.split(".")) >= (4, 2, 0))
     check("T13 konstanta spec: timeout=10s, clipboard=4000, app default, perintah default",
           K.AUTOMATION_COMMAND_TIMEOUT_SECONDS == 10.0 and K.AUTOMATION_MAX_CLIPBOARD_CHARS == 4000
           and {"notepad", "calculator", "calc", "explorer"} <= set(K.AUTOMATION_DEFAULT_ALLOWED_APPS) and K.AUTOMATION_ENABLED_DEFAULT is True)
