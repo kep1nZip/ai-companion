@@ -6,6 +6,7 @@ markup mentah tidak boleh bocor ke bubble, TTS, maupun Conversation."""
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Optional
@@ -13,7 +14,27 @@ from typing import Optional
 from automation.action_types import ActionProposal
 from config.constants import AUTOMATION_MAX_REASON_CHARS
 
-MARKER = "[ACTION_PROPOSAL"
+MARKER = "[ACTION_PROPOSAL"  # bentuk kanonik (dokumentasi/prompt)
+
+# Model kecil sering menulis variasi: `[ ACTION_PROPOSAL: {...} ]`, `[action_proposal:`,
+# `[ACTION PROPOSAL:`. SEMUA dikenali (dibuang & di-parse) supaya markup tak bocor ke bubble/TTS.
+_MARKER_RE = re.compile(r"\[\s*ACTION[\s_\-]*PROPOSAL\b", re.IGNORECASE)
+_MARKER_PREFIX_MAX = 48  # batas teks yang ditahan filter stream untuk awalan marker
+
+
+def _is_marker_prefix(s: str) -> bool:
+    """True bila `s` bisa menjadi AWAL dari marker toleran (untuk filter stream)."""
+    if not s.startswith("["):
+        return False
+    up = s[1:].lstrip().upper()
+    n = min(len(up), 6)
+    if up[:n] != "ACTION"[:n]:
+        return False
+    if len(up) <= 6:
+        return True
+    tail = up[6:].lstrip(" \t\r\n_-")
+    n = min(len(tail), 8)
+    return tail[:n] == "PROPOSAL"[:n]
 
 _TYPE_KEYS = ("action_type", "type", "action")
 
@@ -36,7 +57,8 @@ def _locate_block(text: str, start: int) -> tuple[int, Optional[dict], str]:
     """Dari `start` (posisi MARKER) kembalikan (end, payload|None, error).
     `end` = indeks tepat setelah blok. Blok rusak -> dibuang sampai akhir
     teks (lebih baik membuang daripada membocorkan markup mentah)."""
-    i = _skip_ws(text, start + len(MARKER))
+    m = _MARKER_RE.match(text, start)
+    i = _skip_ws(text, m.end() if m else start + len(MARKER))
     if i < len(text) and text[i] == ":":
         i = _skip_ws(text, i + 1)
     if i >= len(text) or text[i] != "{":
@@ -104,7 +126,7 @@ def parse_reply(raw_text: str) -> ParsedReply:
     """Parse lengkap: teks bersih + (maks satu) proposal + status markup.
     Lebih dari satu blok proposal = ambigu -> tidak ada proposal."""
     text = raw_text or ""
-    if MARKER not in text:
+    if not _MARKER_RE.search(text):
         return ParsedReply(text, None, False)
 
     proposals: list[ActionProposal] = []
@@ -112,7 +134,8 @@ def parse_reply(raw_text: str) -> ParsedReply:
     clean = ""
     pos = 0
     while True:
-        idx = text.find(MARKER, pos)
+        m = _MARKER_RE.search(text, pos)
+        idx = m.start() if m else -1
         if idx < 0:
             clean = _join(clean, text[pos:]) if clean else text[pos:]
             break
@@ -149,12 +172,13 @@ def strip_action_markup(raw_text: str) -> str:
     """Hanya MEMBUANG markup (tanpa membentuk proposal). Dipakai alur
     autonomous: balasan inisiatif tak pernah di-parse jadi aksi."""
     text = raw_text or ""
-    if MARKER not in text:
+    if not _MARKER_RE.search(text):
         return text
     clean = ""
     pos = 0
     while True:
-        idx = text.find(MARKER, pos)
+        m = _MARKER_RE.search(text, pos)
+        idx = m.start() if m else -1
         if idx < 0:
             clean = _join(clean, text[pos:]) if clean else text[pos:]
             break
@@ -185,14 +209,14 @@ class StreamMarkerFilter:
         if self._suppress or not delta:
             return ""
         buf = self._held + delta
-        idx = buf.find(MARKER)
-        if idx >= 0:
+        m = _MARKER_RE.search(buf)
+        if m:
             self._suppress = True
             self._held = ""
-            return buf[:idx]
+            return buf[: m.start()]
         keep = 0
-        for k in range(min(len(MARKER) - 1, len(buf)), 0, -1):
-            if MARKER.startswith(buf[-k:]):
+        for k in range(min(_MARKER_PREFIX_MAX, len(buf)), 0, -1):
+            if buf[-k] == "[" and _is_marker_prefix(buf[-k:]):
                 keep = k
                 break
         self._held = buf[len(buf) - keep:] if keep else ""

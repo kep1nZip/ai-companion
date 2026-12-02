@@ -176,6 +176,41 @@ with tempfile.TemporaryDirectory() as tmp:
     check("T01 StreamMarkerFilter: '[' biasa (bukan marker) tidak ditelan", out == "Lihat [catatan] ini")
     f = StreamMarkerFilter(); out = f.feed("Halo [ACTI") + f.flush()
     check("T01 StreamMarkerFilter: awalan marker tak lengkap di akhir stream dilepas saat flush (bukan hilang)", out == "Halo [ACTI")
+    # Variasi ejaan tag dari model nyata (screenshot Teacher: "[ ACTION_PROPOSAL: {...} ]" dengan spasi -> dulu bocor & tanpa kartu).
+    _J = '{"action_type": "open_app", "target": "calc", "args": [], "reason": "Teacher minta membuka kalkulator"}'
+    _PR = "Arona udah siap bantu buka kalkulator nih, Kepin-Sensei! *(Buka kalkulator dengan senyum ceria)*"
+    VARIANTS = {
+        "spasi di dalam kurung (persis screenshot)": f"[ ACTION_PROPOSAL: {_J} ]",
+        "kanonik": f"[ACTION_PROPOSAL: {_J}]",
+        "huruf kecil": f"[action_proposal: {_J}]",
+        "campur huruf": f"[Action_Proposal: {_J}]",
+        "spasi alih-alih garis bawah": f"[ACTION PROPOSAL: {_J}]",
+        "tanda hubung": f"[ACTION-PROPOSAL: {_J}]",
+        "spasi sebelum titik dua": f"[ ACTION_PROPOSAL : {_J} ]",
+        "tanpa titik dua": f"[ACTION_PROPOSAL {_J}]",
+    }
+    bad_parse, bad_strip, bad_stream = [], [], []
+    for name, tg in VARIANTS.items():
+        raw = _PR + "\n" + tg
+        r = parse_reply(raw)
+        if not (r.proposal is not None and r.proposal.action_type == "open_app" and r.proposal.target == "calc" and r.clean_text == _PR and "ACTION" not in r.clean_text.upper()):
+            bad_parse.append(name)
+        if strip_action_markup(raw) != _PR:
+            bad_strip.append(name)
+        for cut in range(len(raw) + 1):
+            f = StreamMarkerFilter(); o = f.feed(raw[:cut]) + f.feed(raw[cut:]) + f.flush()
+            if o.strip() != _PR or "[" in o:
+                bad_stream.append((name, cut)); break
+        f = StreamMarkerFilter(); o = "".join(f.feed(ch) for ch in raw) + f.flush()
+        if o.strip() != _PR:
+            bad_stream.append((name, "char"))
+    check("T01 semua ejaan tag (spasi/huruf kecil/campur/tanpa titik dua/...) di-parse jadi proposal & tag TIDAK bocor di teks bersih", not bad_parse)
+    check("T01 strip_action_markup (jalur autonomous) membuang semua ejaan tag", not bad_strip)
+    check("T01 StreamMarkerFilter: semua ejaan tag, di SEMUA titik potong chunk & per-karakter: tak pernah tampil, prosa utuh", not bad_stream)
+    f = StreamMarkerFilter(); o = f.feed("Lihat [catatan], [ action plan ] dan [ACTION list] ini") + f.flush()
+    check("T01 StreamMarkerFilter: kurung siku biasa yang MIRIP tetapi bukan marker (action plan / ACTION list) tidak ditelan", o == "Lihat [catatan], [ action plan ] dan [ACTION list] ini")
+    r = parse_reply('Oke.\n[ ACTION_PROPOSAL: {rusak')
+    check("T01 ejaan toleran + JSON rusak: tetap dibuang sampai akhir (tak bocor), tanpa proposal", r.proposal is None and r.markup_found and "ACTION" not in r.clean_text.upper() and "{" not in r.clean_text)
 
     # ================= T02 URL =================
     pol = new_policy()
@@ -540,6 +575,26 @@ with tempfile.TemporaryDirectory() as tmp:
           all((lambda cc: (cc.chat(REQ[k]), cc.consume_turn_outcome().proposal is not None)[1])(make_companion(P(f"t15_ok_{k}.db"), reply=reply_for(k))) for k in PROPOSALS))
     check("T15 modul intent murni: tanpa Qt/LLM/I-O (hanya re/ntpath/urllib)",
           not (set(re.findall(r"^\s*(?:from|import)\s+([\w\.]+)", (ROOT / "automation" / "intent.py").read_text(encoding="utf-8"), re.M)) - {"__future__", "re", "ntpath", "urllib.parse", "typing", "automation.action_types"}))
+
+    # ================= T16 ejaan tag dari model nyata, end-to-end =================
+    SPACED = "[ ACTION_PROPOSAL: " + json.dumps({"action_type": "open_app", "target": "calc", "args": [], "reason": "Teacher minta membuka kalkulator"}) + " ]"
+    PROSE_K = "Arona udah siap bantu buka kalkulator nih, Kepin-Sensei! *(Buka kalkulator dengan senyum ceria)*"
+    e2e = []
+    for api in ("chat", "chat_stream"):
+        for prov in (StubProvider, StreamProvider):
+            cc = make_companion(P(f"t16_{api}_{prov.__name__}.db"), provider=prov(PROSE_K + "\n" + SPACED))
+            shown = cc.chat("tolong buka kalkulator") if api == "chat" else drain(cc.chat_stream("tolong buka kalkulator"))
+            o = cc.consume_turn_outcome()
+            hist = history_texts(cc)
+            ok = (shown.strip() == PROSE_K and o.proposal is not None and o.proposal.target == "calc.exe" and o.notice == ""
+                  and not any("ACTION" in t.upper() and "PROPOSAL" in t.upper() for t in hist) and cc._os.calls() == 0)
+            if not ok:
+                e2e.append((api, prov.__name__))
+    check("T16 balasan nyata Teacher ('[ ACTION_PROPOSAL: {...} ]' + 'tolong buka kalkulator'): kartu muncul (calc.exe), bubble/Conversation bersih, nol OS - chat & stream, Gemini-like & Local-like", not e2e)
+    cc = make_companion(P("t16_url.db"), reply="Arona udah siap bantu buka situs Python nih!\n[ ACTION_PROPOSAL: " + json.dumps({"action_type": "open_url", "target": "https://docs.python.org/3/", "args": [], "reason": "dok"}) + " ]")
+    shown = cc.chat("sekarang coba Buka [https://docs.python.org/3/](https://docs.python.org/3/)"); o = cc.consume_turn_outcome()
+    check("T16 balasan nyata URL (pesan Teacher berformat markdown-link): kartu open_url muncul, teks bersih, nol OS",
+          o.proposal is not None and o.proposal.action_type == "open_url" and "ACTION" not in shown.upper() and cc._os.calls() == 0)
 
     # ================= T12 independensi provider =================
     outs = []
