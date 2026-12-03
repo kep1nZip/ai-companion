@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.3.0"
+VERSION = "4.4.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -65,6 +65,33 @@ AUTOMATION_MAX_URL_CHARS = 2048
 AUTOMATION_MAX_OUTPUT_CHARS = 2000          # output perintah yang ditampilkan ke chat
 AUTOMATION_MAX_REASON_CHARS = 200           # alasan dari LLM yang ditampilkan di kartu konfirmasi
 AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS = 800   # v4.3: batas output aksi yang dicatat ke Conversation
+
+# v4.4 — Inspeksi workspace BACA-SAJA (read_file / list_dir).
+AUTOMATION_READ_FILE_MAX_CHARS = 2400       # batas isi file/listing (termasuk penanda) yang ditampilkan & dicatat ke Conversation
+AUTOMATION_READ_FILE_MAX_BYTES = 65536      # batas byte yang dibaca dari disk sebelum didekode
+AUTOMATION_LIST_DIR_MAX_ENTRIES = 50        # batas entri list_dir
+AUTOMATION_READ_TRUNCATION_MARKER = "... [isi file dipotong]"
+
+# Nama file yang SELALU ditolak walau ada di dalam workspace (huruf kecil).
+# Cocok persis ATAU diawali salah satu AUTOMATION_SENSITIVE_NAME_PREFIXES.
+AUTOMATION_SENSITIVE_FILENAMES: tuple[str, ...] = (
+    "vtube_token.json", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".npmrc", ".pypirc",
+)
+AUTOMATION_SENSITIVE_NAME_PREFIXES: tuple[str, ...] = (".env", "credentials", "secret", "id_rsa", "id_ed25519")
+# Ekstensi rahasia/database (juga varian `-wal`/`-shm`/`-journal` untuk SQLite).
+AUTOMATION_SENSITIVE_EXTENSIONS: tuple[str, ...] = (
+    ".db", ".sqlite", ".sqlite3", ".pem", ".key", ".p12", ".pfx", ".crt", ".cer", ".keystore", ".jks",
+)
+AUTOMATION_SENSITIVE_DB_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
+# Komponen path yang menolak SELURUH isinya (mis. `.git/config`).
+AUTOMATION_SENSITIVE_DIRNAMES: tuple[str, ...] = (".git", ".ssh", ".gnupg", ".aws")
+# Ekstensi biner: ditolak tanpa membuka file.
+AUTOMATION_BINARY_EXTENSIONS: tuple[str, ...] = (
+    ".exe", ".dll", ".so", ".dylib", ".pyc", ".pyo", ".pyd", ".zip", ".7z", ".rar", ".gz", ".tar", ".bz2", ".xz",
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".wav", ".mp3", ".mp4", ".mkv", ".avi", ".ogg", ".flac",
+    ".pdf", ".docx", ".xlsx", ".pptx", ".ttf", ".otf", ".woff", ".woff2", ".bin", ".dat", ".onnx", ".gguf", ".safetensors",
+    ".pt", ".pth", ".npy", ".npz", ".whl", ".jar", ".class", ".o", ".obj", ".lib",
+)
 
 # Nama aplikasi (huruf kecil) -> executable. Tambahan lewat .env
 # `ARONA_ALLOWED_APPS=code:code,wt:wt.exe`. Path/executable lain dari output

@@ -19,9 +19,11 @@ from typing import Mapping
 from automation.action_types import (
     ACTION_CLIPBOARD_READ,
     ACTION_CLIPBOARD_WRITE,
+    ACTION_LIST_DIR,
     ACTION_OPEN_APP,
     ACTION_OPEN_FOLDER,
     ACTION_OPEN_URL,
+    ACTION_READ_FILE,
     ACTION_RUN_SAFE_COMMAND,
     ActionProposal,
 )
@@ -30,7 +32,8 @@ from automation.action_types import (
 _CUE_RE = re.compile(
     r"\b(?:buka(?:kan|in|k)?|bukak|jalan(?:kan|in)?|run|open|launch|start|mulai(?:kan)?|nyala(?:kan|in)?|"
     r"cek(?:in)?|periksa|check|lihat(?:in)?|tampil(?:kan)?|show|salin|copy|kopi(?:kan)?|"
-    r"tempel(?:kan)?|paste|baca(?:kan)?|read)\b|https?://|clipboard|papan\s*klip",
+    r"tempel(?:kan)?|paste|baca(?:kan)?|read|list|intip|tengok|inspect)\b|"
+    r"\bisi\s+(?:file|folder|direktori|dir|berkas)\b|https?://|clipboard|papan\s*klip",
     re.IGNORECASE,
 )
 
@@ -43,6 +46,27 @@ _APP_ALIAS_GROUPS: tuple[tuple[str, ...], ...] = (
 
 _CLIPBOARD_READ_TERMS = ("clipboard", "papan klip", "papanklip", "clip board")
 _CLIPBOARD_WRITE_TERMS = _CLIPBOARD_READ_TERMS + ("salin", "copy", "kopi")
+
+
+# Sasaran umum "folder proyek" untuk list_dir tanpa nama folder spesifik.
+_WORKSPACE_ROOT_TERMS = ("proyek", "project", "workspace", "root", "folder ini", "direktori ini", "folder arona", "folder utama")
+
+
+def _path_in_text(path: str, text: str) -> bool:
+    """True bila `path` (atau nama berkasnya) disebut utuh di `text` (batas kata,
+    garis miring seragam). 'ui' TIDAK cocok dengan 'build'; 'constants.py' cocok
+    dengan 'baca config/constants.py'."""
+    wanted = _path_norm(path)
+    if wanted.startswith("./"):
+        wanted = wanted[2:]
+    if not wanted:
+        return False
+    haystack = text.replace("\\", "/")
+    base = wanted.rsplit("/", 1)[-1]
+    for needle in {wanted, base}:
+        if needle and re.search(r"(?<![\w.\-/])" + re.escape(needle) + r"(?![\w\-])", haystack):
+            return True
+    return False
 
 
 def looks_like_action_request(text: str) -> bool:
@@ -88,6 +112,10 @@ def request_grounds_action(proposal: ActionProposal, user_text: str, allowed_app
         if "version" in words:
             words.add("versi")
         return any(w in text for w in words)
+    if kind in (ACTION_READ_FILE, ACTION_LIST_DIR):
+        if kind == ACTION_LIST_DIR and _path_norm(target) in ("", "."):
+            return any(t in text for t in _WORKSPACE_ROOT_TERMS)
+        return _path_in_text(target, text)
     if kind == ACTION_CLIPBOARD_READ:
         return any(t in text for t in _CLIPBOARD_READ_TERMS)
     if kind == ACTION_CLIPBOARD_WRITE:

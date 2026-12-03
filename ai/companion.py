@@ -64,7 +64,9 @@ from automation import (
     ActionProposal,
     AutomationPolicy,
     TurnActionOutcome,
+    INSPECTION_ACTION_TYPES,
     looks_like_action_request,
+    neutralize_action_markup,
     parse_reply,
     request_grounds_action,
     strip_action_markup,
@@ -74,7 +76,7 @@ from config.constants import (
     MODEL_NAME, EPHEMERAL_CONTEXT_MEMORY_LIMIT, MEMORY_CANDIDATE_POOL_LIMIT, ROUTINE_TIMEZONE,
     CROSS_SESSION_EPISODE_LIMIT, CROSS_SESSION_EPISODE_TTL_DAYS, CROSS_SESSION_MIN_MESSAGES,
     CROSS_SESSION_SUMMARY_TIMEOUT_SECONDS, CROSS_SESSION_INJECT_MAX_HISTORY_MESSAGES,
-    AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS,
+    AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS, AUTOMATION_READ_FILE_MAX_CHARS,
 )
 from ai.episode_memory import EpisodeContext, summarize_session
 from config.logger import logger
@@ -623,8 +625,7 @@ class Companion:
         lalu dipotong ke `limit` + penanda."""
         text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
         text = cls._CONTROL_CHARS_RE.sub("", text)
-        text = strip_action_markup(text)
-        text = re.sub(r"ACTION_PROPOSAL", "ACTION-PROPOSAL", text, flags=re.IGNORECASE)
+        text = neutralize_action_markup(text)  # v4.4: melumpuhkan marker TANPA memotong isi sesudahnya (kode/log tetap utuh)
         text = re.sub(r"\n{3,}", "\n\n", text).strip()
         if len(text) > limit:
             text = text[:limit].rstrip() + "... [output dipotong]"
@@ -651,7 +652,9 @@ class Companion:
             msg = self._sanitize_action_text(message, 300)
             if msg:
                 lines.append(f"Pesan: {msg}")
-            out = self._sanitize_action_text(output, AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS)
+            # v4.4: isi file/listing (baca-saja) boleh sampai AUTOMATION_READ_FILE_MAX_CHARS; output perintah tetap 800.
+            out_limit = AUTOMATION_READ_FILE_MAX_CHARS if proposal.action_type in INSPECTION_ACTION_TYPES else AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS
+            out = self._sanitize_action_text(output, out_limit)
             if out:
                 lines.append("Output:\n" + out)
             note = "\n".join(lines) + "]"
@@ -666,6 +669,7 @@ class Companion:
             "automation_enabled": self._automation_enabled,
             "rules_loaded": bool(self._automation_rules_text()),
             "pending_actions": len(self._issued()),
+            "allowed_workspaces_count": len(self._get_automation_policy().workspaces),
             "last_action_status": self._last_action_status,
         }
 

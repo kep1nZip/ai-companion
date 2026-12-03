@@ -303,7 +303,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("T08 pencatatan tidak bercabang menurut provider (tak ada '_ai_provider_name' di _record_action_outcome)", "_ai_provider_name" not in m and "isinstance" not in m)
 
     # ===== T09 invarian =====
-    check("T09 VERSION = 4.3.0", K.VERSION == "4.3.0")
+    check("T09 VERSION >= 4.3.0", tuple(int(x) for x in K.VERSION.split(".")) >= (4, 3, 0))
     check("T09 CONVERSATION_HISTORY_MAX_MESSAGES tetap None", comp_mod.CONVERSATION_HISTORY_MAX_MESSAGES is None)
     schema = lambda db: sorted(sqlite3.connect(db).execute("select type, name, sql from sqlite_master where name not like 'sqlite_%'").fetchall())
     base_db = P("t09_base.db"); MemoryManager(db_path=base_db)
@@ -323,7 +323,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # hermetik terhadap .env: mode bermusuhan lewat subprocess
     env = dict(os.environ, ARONA_AUTOMATION_ENABLED="false", ARONA_CROSS_SESSION_ENABLED="false", QT_QPA_PLATFORM="offscreen")
     chk = subprocess.run([sys.executable, "-c", "import config.constants as K;print(K.VERSION, K.AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS)"], cwd=ROOT, env=env, capture_output=True, text=True)
-    check("T09 konstanta v4.3 tidak bergantung .env/env mesin", chk.stdout.split() == ["4.3.0", "800"])
+    check("T09 konstanta v4.3 tidak bergantung .env/env mesin", (lambda v: tuple(int(x) for x in v[0].split(".")) >= (4, 3, 0) and v[1] == "800")(chk.stdout.split()))
 
     # ===== GUI: Tolak / batal otomatis / Jalankan sampai ke riwayat =====
     from PySide6.QtCore import Qt, QEvent

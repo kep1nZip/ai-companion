@@ -88,6 +88,12 @@ AUTOMATION_ENABLED = os.getenv("ARONA_AUTOMATION_ENABLED", "true").strip().lower
 # automation.policy.parse_allowed_apps (entri tak valid dilewati).
 AUTOMATION_ALLOWED_APPS_RAW = os.getenv("ARONA_ALLOWED_APPS", "")
 
+# v4.4 — Workspace TAMBAHAN untuk read_file/list_dir (path absolut folder dipisah
+# `;` atau `,`, mis. `D:\Projects\LeadEstate;D:\Notes`). Root proyek Arona selalu
+# jadi workspace utama. Entri tak valid/folder sistem dilewati dengan peringatan oleh
+# automation.policy.parse_allowed_workspaces.
+AUTOMATION_ALLOWED_WORKSPACES_RAW = os.getenv("ARONA_ALLOWED_WORKSPACES", "")
+
 # Batas jumlah token yang boleh di-generate Local untuk CHAT UTAMA. Sebelumnya
 # TIDAK ADA batas: saat model 8B jatuh ke loop pengulangan (log LM Studio
 # 2026-10-16: 2.629 token berulang), generasi jalan terus sampai timeout 120s

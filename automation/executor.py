@@ -7,7 +7,9 @@ tidak ada API untuk string shell. Semua batas OS bisa disuntik (mock) agar
 tes tidak membuka aplikasi/browser/clipboard sungguhan."""
 from __future__ import annotations
 
+import codecs
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,18 +20,25 @@ from typing import Callable, Optional, Sequence
 from automation.action_types import (
     ACTION_CLIPBOARD_READ,
     ACTION_CLIPBOARD_WRITE,
+    ACTION_LIST_DIR,
     ACTION_OPEN_APP,
     ACTION_OPEN_FOLDER,
     ACTION_OPEN_URL,
+    ACTION_READ_FILE,
     ACTION_RUN_SAFE_COMMAND,
     ActionExecutionResult,
     ActionProposal,
 )
-from automation.policy import AutomationPolicy
+from automation.parser import neutralize_action_markup
+from automation.policy import AutomationPolicy, is_sensitive_name
 from config.constants import (
     AUTOMATION_COMMAND_TIMEOUT_SECONDS,
+    AUTOMATION_LIST_DIR_MAX_ENTRIES,
     AUTOMATION_MAX_CLIPBOARD_CHARS,
     AUTOMATION_MAX_OUTPUT_CHARS,
+    AUTOMATION_READ_FILE_MAX_BYTES,
+    AUTOMATION_READ_FILE_MAX_CHARS,
+    AUTOMATION_READ_TRUNCATION_MARKER,
 )
 from config.logger import logger
 
@@ -127,6 +136,25 @@ def _windows_clipboard_get() -> str:
         u32.CloseClipboard()
 
 
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def _bounded(text: str, limit: int, marker: str) -> tuple[str, bool]:
+    """Potong ke `limit` karakter TERMASUK penanda (hasil akhir <= limit)."""
+    if len(text) <= limit:
+        return text, False
+    return text[: max(0, limit - len(marker))].rstrip() + marker, True
+
+
+def _clean_text(text: str) -> str:
+    """Isi file/nama berkas = data tak tepercaya: buang karakter kontrol (selain tab/newline),
+    rapikan baris kosong berlebih, lumpuhkan markup [ACTION_PROPOSAL...]."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = _CONTROL_CHARS.sub("", text)
+    text = neutralize_action_markup(text)
+    return re.sub(r"\n{3,}", "\n\n", text)
+
+
 def _clip(text: str, limit: int) -> str:
     text = text.strip()
     return text if len(text) <= limit else text[:limit] + "\n… (dipotong)"
@@ -185,6 +213,10 @@ class ActionExecutor:
                 return self._clipboard_read()
             if kind == ACTION_CLIPBOARD_WRITE:
                 return self._clipboard_write(target)
+            if kind == ACTION_READ_FILE:
+                return self._read_file(target)
+            if kind == ACTION_LIST_DIR:
+                return self._list_dir(target)
             return ActionExecutionResult(False, kind, "Jenis aksi tidak didukung.")
         except Exception as e:  # noqa: BLE001 — kegagalan OS dilaporkan, bukan crash
             logger.warning("Automation EXEC gagal: type={} error={}", kind, e)
@@ -241,6 +273,63 @@ class ActionExecutor:
         text = self._clipboard_reader() or ""
         shown = _clip(text, AUTOMATION_MAX_CLIPBOARD_CHARS)
         return ActionExecutionResult(True, ACTION_CLIPBOARD_READ, f"Clipboard dibaca ({len(text)} karakter).", shown)
+
+    def _read_file(self, path: str) -> ActionExecutionResult:
+        """Baca-saja & terbatas: paling banyak MAX_BYTES dari disk, harus teks UTF-8
+        (byte NUL/UTF-8 tak valid = biner = ditolak), hasil <= MAX_CHARS termasuk penanda."""
+        name = Path(path).name
+        with open(path, "rb") as fh:
+            chunk = fh.read(AUTOMATION_READ_FILE_MAX_BYTES + 1)
+        byte_truncated = len(chunk) > AUTOMATION_READ_FILE_MAX_BYTES
+        chunk = chunk[:AUTOMATION_READ_FILE_MAX_BYTES]
+        if b"\x00" in chunk:
+            return ActionExecutionResult(False, ACTION_READ_FILE, f"'{name}' berisi data biner, tidak dibaca.")
+        try:
+            text = codecs.getincrementaldecoder("utf-8-sig")(errors="strict").decode(chunk, final=not byte_truncated)
+        except UnicodeDecodeError:
+            return ActionExecutionResult(False, ACTION_READ_FILE, f"'{name}' bukan teks UTF-8, tidak dibaca.")
+        cleaned = _clean_text(text).strip("\n")
+        shown, cut = _bounded(cleaned, AUTOMATION_READ_FILE_MAX_CHARS, AUTOMATION_READ_TRUNCATION_MARKER)
+        cut = cut or byte_truncated
+        if byte_truncated and not shown.endswith(AUTOMATION_READ_TRUNCATION_MARKER):
+            shown, _ = _bounded(shown + AUTOMATION_READ_TRUNCATION_MARKER, AUTOMATION_READ_FILE_MAX_CHARS, AUTOMATION_READ_TRUNCATION_MARKER)
+        note = " (dipotong)" if cut else ""
+        logger.info("Automation read_file: {} byte dibaca, {} karakter ditampilkan{}", len(chunk), len(shown), note)
+        return ActionExecutionResult(True, ACTION_READ_FILE, f"File dibaca: {name}{note}.", shown)
+
+    def _list_dir(self, path: str) -> ActionExecutionResult:
+        """Daftar entri non-tersembunyi, terurut (folder dulu), maks N entri. Entri
+        tersembunyi (diawali '.'), sensitif, atau symlink keluar workspace tidak ditampilkan."""
+        dirs: list[str] = []
+        files: list[str] = []
+        hidden = 0
+        with os.scandir(path) as it:
+            for entry in it:
+                name = entry.name
+                if name.startswith(".") or is_sensitive_name(name):
+                    hidden += 1
+                    continue
+                try:
+                    if entry.is_symlink() and self._policy._workspace_of(Path(entry.path).resolve()) is None:
+                        hidden += 1
+                        continue
+                    (dirs if entry.is_dir() else files).append(_clean_text(name).replace("\n", " "))
+                except OSError:
+                    hidden += 1
+        dirs.sort(key=str.casefold)
+        files.sort(key=str.casefold)
+        lines = [f"[DIR]  {n}" for n in dirs] + [f"[FILE] {n}" for n in files]
+        total = len(lines)
+        extra = max(0, total - AUTOMATION_LIST_DIR_MAX_ENTRIES)
+        lines = lines[:AUTOMATION_LIST_DIR_MAX_ENTRIES]
+        if extra:
+            lines.append(f"... (+{extra} entri lain tidak ditampilkan)")
+        if hidden:
+            lines.append(f"({hidden} entri tersembunyi/sensitif tidak ditampilkan)")
+        body = "\n".join(lines) if lines else "(folder kosong)"
+        shown, cut = _bounded(body, AUTOMATION_READ_FILE_MAX_CHARS, AUTOMATION_READ_TRUNCATION_MARKER)
+        logger.info("Automation list_dir: {} entri, {} tersembunyi", total, hidden)
+        return ActionExecutionResult(True, ACTION_LIST_DIR, f"Isi folder: {Path(path).name or path} ({total} entri).", shown)
 
     def _clipboard_write(self, text: str) -> ActionExecutionResult:
         self._clipboard_writer(text)

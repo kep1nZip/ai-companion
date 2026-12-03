@@ -10,6 +10,8 @@ ACTION_OPEN_APP = "open_app"
 ACTION_CLIPBOARD_READ = "clipboard_read"
 ACTION_CLIPBOARD_WRITE = "clipboard_write"
 ACTION_RUN_SAFE_COMMAND = "run_safe_command"
+ACTION_READ_FILE = "read_file"  # v4.4 (baca-saja)
+ACTION_LIST_DIR = "list_dir"    # v4.4 (baca-saja)
 
 ALL_ACTION_TYPES: tuple[str, ...] = (
     ACTION_OPEN_URL,
@@ -18,7 +20,12 @@ ALL_ACTION_TYPES: tuple[str, ...] = (
     ACTION_CLIPBOARD_READ,
     ACTION_CLIPBOARD_WRITE,
     ACTION_RUN_SAFE_COMMAND,
+    ACTION_READ_FILE,
+    ACTION_LIST_DIR,
 )
+
+# Aksi inspeksi workspace: tidak mengubah apa pun, tetapi tetap WAJIB konfirmasi.
+INSPECTION_ACTION_TYPES: tuple[str, ...] = (ACTION_READ_FILE, ACTION_LIST_DIR)
 
 ACTION_LABELS: dict[str, str] = {
     ACTION_OPEN_URL: "Buka URL di browser",
@@ -27,6 +34,8 @@ ACTION_LABELS: dict[str, str] = {
     ACTION_CLIPBOARD_READ: "Baca clipboard",
     ACTION_CLIPBOARD_WRITE: "Salin teks ke clipboard",
     ACTION_RUN_SAFE_COMMAND: "Jalankan perintah baca-saja",
+    ACTION_READ_FILE: "Baca isi file (baca-saja)",
+    ACTION_LIST_DIR: "Lihat isi folder (baca-saja)",
 }
 
 

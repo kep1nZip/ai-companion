@@ -19,7 +19,25 @@ MARKER = "[ACTION_PROPOSAL"  # bentuk kanonik (dokumentasi/prompt)
 # Model kecil sering menulis variasi: `[ ACTION_PROPOSAL: {...} ]`, `[action_proposal:`,
 # `[ACTION PROPOSAL:`. SEMUA dikenali (dibuang & di-parse) supaya markup tak bocor ke bubble/TTS.
 _MARKER_RE = re.compile(r"\[\s*ACTION[\s_\-]*PROPOSAL\b", re.IGNORECASE)
+_MARKER_OPEN_RE = re.compile(r"\[(\s*ACTION[\s_\-]*PROPOSAL)", re.IGNORECASE)
+# v4.4.1 — "Catatan sistem" HANYA ditulis aplikasi (v4.3 _record_action_outcome), tak pernah
+# oleh model. Model kecil meniru format itu dari riwayat dan MENGARANG hasil aksi (mis. isi
+# .env palsu seolah berhasil dibaca). Teks dari "[Catatan sistem" sampai akhir balasan = palsu -> dibuang.
+_FORGED_NOTE_RE = re.compile(r"\[\s*catatan\s+sistem\b", re.IGNORECASE)
 _MARKER_PREFIX_MAX = 48  # batas teks yang ditahan filter stream untuk awalan marker
+
+
+def cut_forged_note(text: str) -> str:
+    """Buang catatan-sistem palsu buatan model (dari "[Catatan sistem" sampai akhir)."""
+    m = _FORGED_NOTE_RE.search(text or "")
+    return text[: m.start()].rstrip() if m else (text or "")
+
+
+def _is_forged_prefix(s: str) -> bool:
+    if not s.startswith("["):
+        return False
+    norm = re.sub(r"\s+", " ", s[1:].lstrip().lower())
+    return len(norm) <= len("catatan sistem") and "catatan sistem".startswith(norm)
 
 
 def _is_marker_prefix(s: str) -> bool:
@@ -125,7 +143,7 @@ def _join(before: str, after: str) -> str:
 def parse_reply(raw_text: str) -> ParsedReply:
     """Parse lengkap: teks bersih + (maks satu) proposal + status markup.
     Lebih dari satu blok proposal = ambigu -> tidak ada proposal."""
-    text = raw_text or ""
+    text = cut_forged_note(raw_text or "")
     if not _MARKER_RE.search(text):
         return ParsedReply(text, None, False)
 
@@ -168,10 +186,19 @@ def extract_action_proposal(raw_text: str) -> tuple[str, Optional[ActionProposal
     return parsed.clean_text, parsed.proposal
 
 
+def neutralize_action_markup(text: str) -> str:
+    """v4.4 — Lumpuhkan (BUKAN membuang) markup aksi di teks tak tepercaya (isi file,
+    output perintah) yang akan masuk konteks LLM: `[ACTION_PROPOSAL` -> `(ACTION-PROPOSAL`.
+    Isi lain tetap utuh (kode yang menyebut tag tetap terbaca), tetapi tak ada lagi
+    marker `[` yang bisa dikenali parser; kata ACTION_PROPOSAL mentah ikut dinormalkan."""
+    text = _MARKER_OPEN_RE.sub(lambda m: "(" + m.group(1), text or "")
+    return re.sub(r"ACTION_PROPOSAL", "ACTION-PROPOSAL", text, flags=re.IGNORECASE)
+
+
 def strip_action_markup(raw_text: str) -> str:
     """Hanya MEMBUANG markup (tanpa membentuk proposal). Dipakai alur
     autonomous: balasan inisiatif tak pernah di-parse jadi aksi."""
-    text = raw_text or ""
+    text = cut_forged_note(raw_text or "")
     if not _MARKER_RE.search(text):
         return text
     clean = ""
@@ -210,13 +237,16 @@ class StreamMarkerFilter:
             return ""
         buf = self._held + delta
         m = _MARKER_RE.search(buf)
+        f = _FORGED_NOTE_RE.search(buf)
+        if f and (m is None or f.start() < m.start()):
+            m = f
         if m:
             self._suppress = True
             self._held = ""
             return buf[: m.start()]
         keep = 0
         for k in range(min(_MARKER_PREFIX_MAX, len(buf)), 0, -1):
-            if buf[-k] == "[" and _is_marker_prefix(buf[-k:]):
+            if buf[-k] == "[" and (_is_marker_prefix(buf[-k:]) or _is_forged_prefix(buf[-k:])):
                 keep = k
                 break
         self._held = buf[len(buf) - keep:] if keep else ""

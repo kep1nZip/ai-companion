@@ -7,15 +7,17 @@ import os
 import posixpath
 import re
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Sequence, Union
 from urllib.parse import urlsplit
 
 from automation.action_types import (
     ACTION_CLIPBOARD_READ,
     ACTION_CLIPBOARD_WRITE,
+    ACTION_LIST_DIR,
     ACTION_OPEN_APP,
     ACTION_OPEN_FOLDER,
     ACTION_OPEN_URL,
+    ACTION_READ_FILE,
     ACTION_RUN_SAFE_COMMAND,
     ActionProposal,
     ValidationResult,
@@ -23,11 +25,17 @@ from automation.action_types import (
 from config.constants import (
     AUTOMATION_ALLOWED_COMMANDS,
     AUTOMATION_BLOCKED_POSIX_PATHS,
+    AUTOMATION_BINARY_EXTENSIONS,
     AUTOMATION_BLOCKED_SYSTEM_PATHS,
     AUTOMATION_DEFAULT_ALLOWED_APPS,
     AUTOMATION_FORBIDDEN_EXECUTABLES,
     AUTOMATION_MAX_CLIPBOARD_CHARS,
     AUTOMATION_MAX_URL_CHARS,
+    AUTOMATION_SENSITIVE_DB_SUFFIXES,
+    AUTOMATION_SENSITIVE_DIRNAMES,
+    AUTOMATION_SENSITIVE_EXTENSIONS,
+    AUTOMATION_SENSITIVE_FILENAMES,
+    AUTOMATION_SENSITIVE_NAME_PREFIXES,
 )
 from config.logger import logger
 
@@ -37,6 +45,65 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SHELL_META = frozenset(";|&`$<>\n\r(){}")
 _DRIVE = re.compile(r"^[a-zA-Z]:")
 _EXE_META = frozenset(";|&<>$`\"\n\r")
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def is_sensitive_name(name: str) -> bool:
+    """v4.4 — Nama file/folder rahasia (.env*, *.db, token, kunci, credentials*, secret*, .git).
+    Dinormalkan dulu: huruf kecil, spasi/titik di ujung dibuang (Windows mengabaikannya),
+    dan nama berisi ':' (alternate data stream NTFS) ditolak."""
+    n = name.strip().rstrip(". ").casefold()
+    if not n or ":" in n:
+        return bool(n)
+    if n in AUTOMATION_SENSITIVE_DIRNAMES or n in AUTOMATION_SENSITIVE_FILENAMES:
+        return True
+    if n.startswith(AUTOMATION_SENSITIVE_NAME_PREFIXES):
+        return True
+    for ext in AUTOMATION_SENSITIVE_EXTENSIONS:
+        if n.endswith(ext) or any(n.endswith(ext + suf) for suf in AUTOMATION_SENSITIVE_DB_SUFFIXES):
+            return True
+    return False
+
+
+def is_binary_name(name: str) -> bool:
+    n = name.strip().rstrip(". ").casefold()
+    return n.endswith(AUTOMATION_BINARY_EXTENSIONS)
+
+
+def parse_allowed_workspaces(raw: str, primary: Optional[Union[str, Path]] = None) -> tuple[Path, ...]:
+    """Workspace baca-saja = root proyek Arona (utama) + entri valid dari `raw`
+    (`;` atau `,`). Entri non-absolut/tak ada/bukan folder/folder sistem/akar drive
+    dilewati dengan peringatan (tidak pernah crash)."""
+    base = Path(primary if primary is not None else _PROJECT_ROOT).resolve()
+    roots: list[Path] = [base]
+    checker = AutomationPolicy()
+    for entry in re.split(r"[;,]", raw or ""):
+        entry = entry.strip().strip('"').strip("'").strip()
+        if not entry:
+            continue
+        if not (ntpath.isabs(entry) or posixpath.isabs(entry)) or _CONTROL_CHARS.search(entry):
+            logger.warning("ARONA_ALLOWED_WORKSPACES: entri '{}' dilewati (harus path absolut).", entry[:100])
+            continue
+        if entry.startswith("\\\\") or entry.startswith("//"):
+            logger.warning("ARONA_ALLOWED_WORKSPACES: entri '{}' dilewati (path jaringan).", entry[:100])
+            continue
+        if checker._is_blocked(entry):
+            logger.warning("ARONA_ALLOWED_WORKSPACES: entri '{}' dilewati (akar/folder sistem).", entry[:100])
+            continue
+        try:
+            resolved = Path(entry).resolve()
+        except (OSError, RuntimeError, ValueError):
+            logger.warning("ARONA_ALLOWED_WORKSPACES: entri '{}' dilewati (path tidak valid).", entry[:100])
+            continue
+        if checker._is_blocked(str(resolved)):
+            logger.warning("ARONA_ALLOWED_WORKSPACES: entri '{}' dilewati (akar/folder sistem).", entry[:100])
+            continue
+        if not resolved.is_dir():
+            logger.warning("ARONA_ALLOWED_WORKSPACES: entri '{}' dilewati (folder tidak ada).", entry[:100])
+            continue
+        if resolved not in roots:
+            roots.append(resolved)
+    return tuple(roots)
 
 
 def _reject(reason: str) -> ValidationResult:
@@ -86,6 +153,7 @@ class AutomationPolicy:
         max_clipboard_chars: int = AUTOMATION_MAX_CLIPBOARD_CHARS,
         max_url_chars: int = AUTOMATION_MAX_URL_CHARS,
         enabled: bool = True,
+        workspaces: Optional[Sequence[Union[str, Path]]] = None,
     ) -> None:
         base = allowed_apps if allowed_apps is not None else AUTOMATION_DEFAULT_ALLOWED_APPS
         self.allowed_apps: dict[str, str] = {k.casefold(): v for k, v in base.items()}
@@ -99,15 +167,19 @@ class AutomationPolicy:
         self.max_clipboard_chars = max_clipboard_chars
         self.max_url_chars = max_url_chars
         self.enabled = enabled
+        # v4.4: workspace[0] = utama (path relatif dihitung darinya); sisanya tambahan.
+        roots = [Path(w).resolve() for w in (workspaces if workspaces else (_PROJECT_ROOT,))]
+        self.workspaces: tuple[Path, ...] = tuple(dict.fromkeys(roots))
 
     @classmethod
     def from_settings(cls) -> "AutomationPolicy":
         """Policy dari konfigurasi runtime (.env: ARONA_ALLOWED_APPS)."""
-        from config.settings import AUTOMATION_ALLOWED_APPS_RAW, AUTOMATION_ENABLED
+        from config.settings import AUTOMATION_ALLOWED_APPS_RAW, AUTOMATION_ALLOWED_WORKSPACES_RAW, AUTOMATION_ENABLED
 
         return cls(
             allowed_apps=parse_allowed_apps(AUTOMATION_ALLOWED_APPS_RAW),
             enabled=AUTOMATION_ENABLED,
+            workspaces=parse_allowed_workspaces(AUTOMATION_ALLOWED_WORKSPACES_RAW),
         )
 
     # ------------------------------------------------------------------
@@ -121,6 +193,8 @@ class AutomationPolicy:
             ACTION_CLIPBOARD_READ: self._validate_clipboard_read,
             ACTION_CLIPBOARD_WRITE: self._validate_clipboard_write,
             ACTION_RUN_SAFE_COMMAND: self._validate_command,
+            ACTION_READ_FILE: self._validate_read_file,
+            ACTION_LIST_DIR: self._validate_list_dir,
         }.get(proposal.action_type)
         if handler is None:
             return _reject(f"Jenis aksi '{proposal.action_type[:40]}' tidak dikenal.")
@@ -231,6 +305,73 @@ class AutomationPolicy:
             if tuple(a.casefold() for a in allowed) == folded:
                 return ValidationResult(True, "", allowed[0], tuple(allowed[1:]))
         return _reject("Perintah tidak ada di allowlist baca-saja.")
+
+    # ---------------- read_file / list_dir (v4.4, baca-saja) ----------------
+    def _workspace_of(self, path: Path) -> Optional[Path]:
+        for ws in self.workspaces:
+            try:
+                if path == ws or path.is_relative_to(ws):
+                    return ws
+            except ValueError:
+                continue
+        return None
+
+    def _resolve_inspect_target(self, p: ActionProposal, kind: str) -> tuple[Optional[Path], str]:
+        """Urutan (deterministik): bentuk teks -> path (relatif dihitung dari
+        workspace utama) -> resolve() (menyelesaikan `..` & symlink) -> HARUS di
+        dalam salah satu workspace -> nama sensitif (path asli DAN hasil resolve)
+        -> jenis (file/folder) -> ekstensi biner. Hanya stat(); isi file TIDAK dibuka."""
+        if p.args:
+            return None, f"{kind} tidak menerima argumen."
+        raw = p.target.strip().strip('"').strip("'").strip()
+        if not raw:
+            if kind == ACTION_LIST_DIR:
+                raw = "."
+            else:
+                return None, "Path file kosong."
+        if len(raw) > 1024 or _CONTROL_CHARS.search(raw):
+            return None, "Path tidak valid."
+        if raw.startswith("\\\\") or raw.startswith("//"):
+            return None, "Path jaringan (UNC) tidak diizinkan."
+        if (ntpath.isabs(raw) or posixpath.isabs(raw)) and self._is_blocked(raw):
+            return None, "Path sistem tidak diizinkan."
+        windows_abs = bool(_DRIVE.match(raw)) or raw.startswith("\\")
+        if windows_abs and os.name != "nt":
+            return None, "Path di luar workspace yang diizinkan."
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = self.workspaces[0] / candidate
+        lexical = Path(os.path.abspath(candidate))
+        try:
+            resolved = candidate.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None, "Path tidak bisa diselesaikan."
+        ws = self._workspace_of(resolved)
+        if ws is None:
+            return None, "Path di luar workspace yang diizinkan."
+        names = list(resolved.relative_to(ws).parts)
+        lex_ws = self._workspace_of(lexical)
+        if lex_ws is not None:
+            names += list(lexical.relative_to(lex_ws).parts)
+        if any(is_sensitive_name(n) for n in names):
+            return None, "File/folder sensitif (rahasia, database, token, kunci, .git) tidak boleh dibaca."
+        if kind == ACTION_READ_FILE:
+            if not resolved.is_file():
+                return None, "File tidak ditemukan (atau targetnya bukan file)."
+            if is_binary_name(resolved.name) or is_binary_name(lexical.name):
+                return None, "File biner tidak bisa dibaca sebagai teks."
+        else:
+            if not resolved.is_dir():
+                return None, "Folder tidak ditemukan (atau targetnya bukan folder)."
+        return resolved, ""
+
+    def _validate_read_file(self, p: ActionProposal) -> ValidationResult:
+        resolved, reason = self._resolve_inspect_target(p, ACTION_READ_FILE)
+        return _reject(reason) if resolved is None else ValidationResult(True, "", str(resolved), ())
+
+    def _validate_list_dir(self, p: ActionProposal) -> ValidationResult:
+        resolved, reason = self._resolve_inspect_target(p, ACTION_LIST_DIR)
+        return _reject(reason) if resolved is None else ValidationResult(True, "", str(resolved), ())
 
     # ---------------- clipboard ----------------
     def _validate_clipboard_read(self, p: ActionProposal) -> ValidationResult:
