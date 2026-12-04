@@ -3,6 +3,8 @@ from __future__ import annotations
 from enum import Enum
 from typing import Callable, Optional
 
+from automation import TurnActionOutcome
+
 from ai.companion import Companion, RateLimitError, CompanionError
 from speech.recorder import Recorder
 from speech.whisper import SpeechToText
@@ -37,6 +39,7 @@ class VoiceManager:
         on_state_change: Optional[Callable[[VoiceState], None]] = None,
         on_audio_ready: Optional[Callable[[bytes, int], None]] = None,   # BARU
         speech_enabled: bool = True,
+        on_speech_stop: Optional[Callable[[], None]] = None,
     ):
         self._companion = companion
         self._recorder = Recorder()
@@ -46,6 +49,8 @@ class VoiceManager:
         self._state = VoiceState.IDLE
         self._on_state_change = on_state_change
         self._on_audio_ready = on_audio_ready   # BARU — VoiceManager TIDAK TAHU ini lip sync atau apa
+        # v4.5: hook netral "suara berhenti / dibisukan" (mis. tutup mulut avatar).
+        self._on_speech_stop = on_speech_stop
         # Mute suara bicara Arona. Hanya mematikan OUTPUT suara (TTS+playback);
         # teks chat, STT/mic, avatar reaction, dan Companion tidak terpengaruh.
         self._speech_enabled = speech_enabled
@@ -65,6 +70,15 @@ class VoiceManager:
         logger.info("Speech output -> {}", "ON" if self._speech_enabled else "OFF (muted)")
         if not self._speech_enabled:
             self._player.stop()
+            self._notify_speech_stop()
+
+    def _notify_speech_stop(self) -> None:
+        """v4.5: kabari pendengar bahwa suara selesai/berhenti. Tidak pernah melempar."""
+        if self._on_speech_stop:
+            try:
+                self._on_speech_stop()
+            except Exception as e:  # noqa: BLE001 — hook opsional, jangan ganggu alur suara
+                logger.debug("Speech-stop hook gagal: {}", e)
 
     def set_state_listener(self, callback: Callable[[VoiceState], None]) -> None:
         self._on_state_change = callback
@@ -84,9 +98,9 @@ class VoiceManager:
         self._set_state(VoiceState.IDLE)
         logger.info("Recording cancelled by Teacher.")
 
-    def stop_recording_and_respond(self) -> tuple[str, str]:
-        """Blocking. Jalankan di background thread dari sisi GUI.
-        Return (teks_ucapan_teacher, balasan_arona)."""
+    def _stop_and_transcribe(self) -> str:
+        """Hentikan rekaman lalu STT. Dipakai bersama oleh jalur blocking dan
+        jalur streaming (v4.5). Error -> VoiceError, state kembali IDLE."""
         audio, samplerate = self._recorder.stop()
 
         self._set_state(VoiceState.TRANSCRIBING)
@@ -103,6 +117,12 @@ class VoiceManager:
             raise VoiceError("Arona tidak menangkap suara apa pun, coba lagi ya.")
 
         logger.info("STT success: {}", user_text)
+        return user_text
+
+    def stop_recording_and_respond(self) -> tuple[str, str]:
+        """Blocking. Jalankan di background thread dari sisi GUI.
+        Return (teks_ucapan_teacher, balasan_arona)."""
+        user_text = self._stop_and_transcribe()
 
         self._set_state(VoiceState.THINKING)
         try:
@@ -118,6 +138,66 @@ class VoiceManager:
 
         self._speak(reply)
         return user_text, reply
+
+    def stop_recording_and_stream(
+        self,
+        on_transcript: Optional[Callable[[str], None]] = None,
+        on_chunk: Optional[Callable[[str], None]] = None,
+        on_reply: Optional[Callable[[str, Optional[TurnActionOutcome]], None]] = None,
+    ) -> tuple[str, str]:
+        """v4.5 — Blocking (background thread). Seperti `stop_recording_and_respond`
+        tetapi memakai `Companion.chat_stream()`: `on_transcript(teks)` SEKALI setelah
+        STT, `on_chunk(delta)` per potongan, lalu `on_reply(teks_bersih, outcome)` SEKALI
+        setelah balasan lengkap & difinalisasi Companion (sebelum TTS, supaya bubble dan
+        kartu aksi tidak menunggu suara). TTS hanya SEKALI pada teks bersih (tanpa tag
+        aksi / catatan sistem). Kegagalan di tengah stream -> generator ditutup (Companion
+        membatalkan giliran parsial) dan VoiceError dilempar."""
+        user_text = self._stop_and_transcribe()
+        if on_transcript:
+            on_transcript(user_text)
+
+        self._set_state(VoiceState.THINKING)
+        parts: list[str] = []
+        stream = None
+        try:
+            stream = self._companion.chat_stream(user_text)
+            for delta in stream:
+                parts.append(delta)
+                if on_chunk:
+                    on_chunk(delta)
+        except RateLimitError as e:
+            self._set_state(VoiceState.IDLE)
+            raise VoiceError(
+                "(Dark Blue Dripping Halo) Arona sedang lelah karena terlalu banyak berpikir..."
+            ) from e
+        except CompanionError as e:
+            self._set_state(VoiceState.IDLE)
+            raise VoiceError(f"(Eh?) Maaf, terjadi gangguan saat memproses pesan... Error: {e}") from e
+        except BaseException:
+            self._set_state(VoiceState.IDLE)
+            raise
+        finally:
+            close = getattr(stream, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("Menutup stream voice gagal: {}", e)
+
+        final_text = "".join(parts)
+        consume = getattr(self._companion, "consume_turn_outcome", None)
+        outcome = consume() if callable(consume) else None
+        if outcome is not None and getattr(outcome, "clean_reply", ""):
+            final_text = outcome.clean_reply
+
+        if on_reply:
+            on_reply(final_text, outcome)
+
+        if final_text.strip():
+            self._speak(final_text)
+        else:
+            self._set_state(VoiceState.IDLE)
+        return user_text, final_text
 
     def speak(self, text: str) -> None:
         """Ucapkan teks apa pun lewat TTS+Player. Dipakai juga untuk balasan dari chat TEKS,
@@ -150,4 +230,5 @@ class VoiceManager:
         except Exception as e:
             logger.exception("TTS/Playback failed: {}", e)
         finally:
+            self._notify_speech_stop()
             self._set_state(VoiceState.IDLE)

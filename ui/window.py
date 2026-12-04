@@ -21,7 +21,7 @@ from ui.chat import ActionConfirmCard, ChatArea
 from ui.chat_worker import ChatWorker
 from ui.action_worker import ActionWorker  # <-- v4.2
 from ui.autonomous_worker import AutonomousWorker  # <-- v1.8
-from ui.voice_worker import VoiceWorker
+from ui.voice_worker import VoiceWorker, VoiceStreamWorker
 from ui.speak_worker import SpeakWorker
 from ui.avatar_worker import AvatarWorker  # <-- Tambahan Import Avatar
 from ui.navigation import Sidebar
@@ -96,6 +96,7 @@ class MainWindow(QMainWindow):
             voice_name=TTS_VOICE_NAME,
             on_audio_ready=self._avatar_worker.animate_lipsync,
             speech_enabled=SPEECH_ENABLED,
+            on_speech_stop=self._avatar_worker.stop_lipsync,  # v4.5: tutup mulut avatar
         )
 
         self._developer_service = DeveloperService(
@@ -460,15 +461,20 @@ class MainWindow(QMainWindow):
         # v4.0: bila stream putus di tengah balasan, teks parsial tetap
         # terlihat (diberi penanda) tetapi TIDAK ada di Conversation/memory
         # (lihat Companion.chat_stream); bila belum ada teks, bubble dibuang.
+        self._close_interrupted_stream()
+        self._chat_area.add_message(message, is_user=False)
+        self.statusBar().showMessage("Error", 3000)
+        self._set_text_input_enabled(True)
+
+    def _close_interrupted_stream(self) -> None:
+        """Bubble streaming yang terputus: teks parsial diberi penanda, bubble
+        kosong dibuang. Dipakai jalur chat teks dan jalur suara (v4.5)."""
         if self._chat_area.has_streaming_message():
             if self._chat_area.streaming_text():
                 self._chat_area.append_streaming_chunk("\n\n[balasan terputus]")
                 self._chat_area.finish_streaming_message()
             else:
                 self._chat_area.abort_streaming_message()
-        self._chat_area.add_message(message, is_user=False)
-        self.statusBar().showMessage("Error", 3000)
-        self._set_text_input_enabled(True)
 
     # ---------- Autonomous Interaction (v1.8) ----------
 
@@ -551,14 +557,60 @@ class MainWindow(QMainWindow):
             self._mic_button.setEnabled(False)
             self._set_text_input_enabled(False)
 
-            self._voice_worker = VoiceWorker(self._voice_manager)
-            self._voice_worker.state_changed.connect(self._on_voice_state_changed)
-            self._voice_worker.reply_ready.connect(self._on_voice_reply)
-            self._voice_worker.error_occurred.connect(self._on_voice_error)
-            self._voice_worker.start()
+            # v4.5: jalur suara memakai Companion.chat_stream() (bubble progresif,
+            # kartu aksi, TTS sekali) — sinyalnya meniru ChatWorker.
+            worker = VoiceStreamWorker(self._voice_manager)
+            self._voice_worker = worker
+            worker.state_changed.connect(self._on_voice_state_changed)
+            worker.transcribed_ready.connect(self._on_voice_transcribed)
+            worker.chunk_received.connect(self._on_voice_chunk)
+            worker.reply_ready.connect(self._on_voice_reply_ready)
+            worker.action_outcome.connect(self._on_action_outcome)
+            worker.stream_aborted.connect(self._on_voice_stream_aborted)
+            worker.error_occurred.connect(self._on_voice_error)
+            worker.finished.connect(self._on_voice_worker_finished)
+            worker.start()
 
     def _on_voice_state_changed(self, status_text: str) -> None:
         self.statusBar().showMessage(status_text)
+
+    def _on_voice_transcribed(self, user_text: str) -> None:
+        """v4.5: transkrip siap -> bubble Teacher, lalu SATU bubble Arona untuk streaming."""
+        self._cancel_pending_action()  # ucapan baru = aksi yang menunggu dibatalkan
+        self._chat_area.add_message(user_text, is_user=True)
+        logger.info("Voice message sent from GUI: {}", user_text)
+        self._chat_area.start_streaming_message()
+        self.statusBar().showMessage("Thinking...")
+
+    def _on_voice_chunk(self, chunk: str) -> None:
+        if not self._chat_area.has_streaming_message():
+            return
+        self._chat_area.append_streaming_chunk(chunk)
+        self.statusBar().showMessage("Arona sedang mengetik...")
+
+    def _on_voice_reply_ready(self, reply: str) -> None:
+        """v4.5: balasan suara lengkap & bersih. Bubble difinalisasi, avatar bereaksi
+        SEKALI. TTS TIDAK dipicu di sini (sudah ditangani VoiceManager, sekali).
+        Kontrol dibuka lagi saat worker selesai (setelah suara berhenti)."""
+        if self._chat_area.has_streaming_message():
+            self._chat_area.finish_streaming_message(reply)
+        else:
+            self._chat_area.add_message(reply, is_user=False)
+        self.statusBar().showMessage("Completed", 3000)
+        logger.info("Voice interaction completed.")
+        self._avatar_worker.request_reaction(reply)
+        behavior_state = self._companion.current_behavior_state()
+        self._avatar_worker.apply_mood(behavior_state.internal.mood.value)
+
+    def _on_voice_stream_aborted(self, message: str) -> None:
+        self._close_interrupted_stream()
+        self._chat_area.add_message(message, is_user=False)
+        self.statusBar().showMessage("Error", 3000)
+        self._reset_voice_ui()
+
+    def _on_voice_worker_finished(self) -> None:
+        """Jaring pengaman: worker suara selesai -> mic/input pasti terbuka lagi."""
+        self._reset_voice_ui()
 
     def _on_voice_reply(self, user_text: str, reply: str) -> None:
         self._chat_area.add_message(user_text, is_user=True)
@@ -578,6 +630,7 @@ class MainWindow(QMainWindow):
         self._avatar_worker.apply_mood(behavior_state.internal.mood.value)
         
     def _on_voice_error(self, message: str) -> None:
+        self._close_interrupted_stream()
         self._chat_area.add_message(message, is_user=False)
         self.statusBar().showMessage("Error", 3000)
         self._reset_voice_ui()

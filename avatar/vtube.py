@@ -8,6 +8,7 @@ from typing import Optional
 
 import websockets
 
+from config.constants import VTUBE_REQUEST_TIMEOUT_SECONDS
 from config.logger import logger
 
 
@@ -73,12 +74,19 @@ class VTubeStudioClient:
         )
         return bool(response.get("data", {}).get("authenticated", False))
 
-    async def trigger_hotkey(self, hotkey_name: str) -> None:
+    async def trigger_hotkey(self, hotkey_name: str) -> bool:
+        """True bila VTube Studio menerima hotkey. v4.5: balasan `APIError` (mis.
+        hotkey tidak ada di model bawaan) -> False, bukan sukses palsu dan bukan
+        exception; pemanggil (AvatarManager) yang memutuskan."""
         if self._ws is None:
             raise VTubeStudioError("Belum terhubung ke VTube Studio.")
 
-        await self._send_request("HotkeyTriggerRequest", {"hotkeyID": hotkey_name})
+        response = await self._send_request("HotkeyTriggerRequest", {"hotkeyID": hotkey_name})
+        if isinstance(response, dict) and response.get("messageType") == "APIError":
+            logger.debug("VTube Studio menolak hotkey '{}' (tidak ada di model ini).", hotkey_name)
+            return False
         logger.info("Hotkey dipicu: {}", hotkey_name)
+        return True
 
     async def set_parameter(self, parameter_id: str, value: float) -> None:
         if self._ws is None:
@@ -115,7 +123,7 @@ class VTubeStudioClient:
         }
         async with self._send_lock:
             await self._ws.send(json.dumps(request))
-            raw_response = await self._ws.recv()
+            raw_response = await asyncio.wait_for(self._ws.recv(), timeout=VTUBE_REQUEST_TIMEOUT_SECONDS)
             return json.loads(raw_response)
 
     def _load_token(self) -> Optional[str]:

@@ -40,7 +40,11 @@ class AvatarManager:
         self._state = AvatarState.DISCONNECTED
         self._should_run = False
         self._parameter_layers: dict[str, float] = {}
-        
+        # v4.5: sinkronisasi ekspresi model-agnostic.
+        self._last_expression: Optional[str] = None   # dedup ekspresi berurutan
+        self._missing_hotkeys: set[str] = set()       # hotkey yang ditolak VTS (model bawaan)
+        self._offline_logged = False                  # "VTS offline" di-log INFO sekali saja
+
     @property
     def state(self) -> AvatarState:
         return self._state
@@ -70,15 +74,30 @@ class AvatarManager:
                 self._set_state(AvatarState.CONNECTING)
                 await self._client.connect()
                 await self._client.authenticate()
+                self.reset_expression_cache()  # sesi/model baru
+                self._offline_logged = False
                 self._set_state(AvatarState.READY)
 
-                while self._should_run:
+                while self._should_run and self._state != AvatarState.DISCONNECTED:
                     await asyncio.sleep(1)
 
+                if self._should_run:  # putus terdeteksi lewat panggilan gagal -> sambung ulang
+                    await self._client.close()
+                    await asyncio.sleep(self._reconnect_interval)
+
             except Exception as e:
-                logger.warning("VTube Studio tidak terjangkau / terputus: {}", e)
+                # v4.5: VTS tertutup / belum diizinkan itu keadaan NORMAL (model bawaan,
+                # VTS belum dibuka) — INFO sekali, lalu DEBUG; bukan WARNING berulang.
+                if self._offline_logged:
+                    logger.debug("VTube Studio masih tidak terjangkau: {}", e)
+                else:
+                    logger.info("VTube Studio tidak terjangkau / terputus (avatar diam, mencoba lagi berkala): {}", e)
+                    self._offline_logged = True
                 self._set_state(AvatarState.DISCONNECTED)
-                await self._client.close()
+                try:
+                    await self._client.close()
+                except Exception as close_error:  # noqa: BLE001
+                    logger.debug("Menutup koneksi VTS gagal: {}", close_error)
 
                 if not self._should_run:
                     break
@@ -88,6 +107,21 @@ class AvatarManager:
     def stop(self) -> None:
         self._should_run = False
 
+    def reset_expression_cache(self) -> None:
+        """Lupakan ekspresi terakhir & hotkey yang hilang (mis. model VTS diganti)."""
+        self._last_expression = None
+        self._missing_hotkeys.clear()
+
+    def _connection_lost(self, reason: object) -> None:
+        """v4.5: koneksi VTS putus terdeteksi lewat panggilan yang gagal. Sekali per
+        pemutusan (INFO); panggilan berikutnya dilewati diam-diam sampai run_forever
+        tersambung ulang."""
+        if self._state in (AvatarState.DISCONNECTED, AvatarState.CONNECTING):
+            return
+        logger.info("Koneksi VTube Studio terputus, avatar dinonaktifkan sementara: {}", reason)
+        self._parameter_layers.clear()
+        self._set_state(AvatarState.DISCONNECTED)
+
     async def react_to_reply(self, reply_text: str) -> None:
         """Dipanggil SETELAH Companion menghasilkan balasan. Avatar tidak pernah
         memengaruhi logika AI — cuma bereaksi terhadap hasilnya."""
@@ -96,19 +130,31 @@ class AvatarManager:
             return
 
         expression = self._halo_mapper.map(reply_text)
-        hotkey = self._parameter_mapper.get_hotkey(expression)
+        if expression.value == self._last_expression:
+            logger.debug("Ekspresi '{}' sudah aktif, pemicu dilewati.", expression.value)
+            return
 
+        hotkey = self._parameter_mapper.get_hotkey(expression)
         if not hotkey:
             logger.info("Tidak ada hotkey untuk expression '{}', dilewati.", expression.value)
+            return
+        if hotkey in self._missing_hotkeys:
+            logger.debug("Hotkey '{}' tidak ada di model ini (sudah diketahui), dilewati.", hotkey)
             return
 
         self._set_state(AvatarState.BUSY)
         try:
-            await self._client.trigger_hotkey(hotkey)
-        except Exception as e:
-            logger.warning("Gagal memicu ekspresi avatar: {}", e)
+            accepted = await self._client.trigger_hotkey(hotkey)
+            if accepted is False:
+                self._missing_hotkeys.add(hotkey)
+                logger.info("Hotkey '{}' tidak ada di model VTube Studio ini — ekspresi dilewati.", hotkey)
+            else:
+                self._last_expression = expression.value
+        except Exception as e:  # noqa: BLE001 — avatar tidak boleh mengganggu balasan
+            self._connection_lost(e)
         finally:
-            self._set_state(AvatarState.READY)
+            if self._state == AvatarState.BUSY:
+                self._set_state(AvatarState.READY)
 
     async def update_parameter_layer(self, layer_name: str, logical_parameter: str, value: float) -> None:
         """Dipanggil oleh layer animasi manapun (Lip Sync sekarang; nanti Eye Blink/Breathing
@@ -129,5 +175,6 @@ class AvatarManager:
         self._parameter_layers[layer_name] = value
         try:
             await self._client.set_parameter(parameter_id, value)
-        except Exception as e:
-            logger.warning("Gagal update parameter avatar [{}]: {}", logical_parameter, e)
+        except Exception as e:  # noqa: BLE001
+            # v4.5: dipanggil tiap ~50 ms oleh lip-sync -> jangan banjir WARNING; putus = sekali INFO.
+            self._connection_lost(e)

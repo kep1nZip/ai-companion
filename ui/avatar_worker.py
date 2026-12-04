@@ -90,6 +90,13 @@ class AvatarWorker(QThread):
             self._lipsync.animate(pcm_data, samplerate), self._loop
         )
 
+    def stop_lipsync(self) -> None:
+        """v4.5: suara selesai/di-mute -> hentikan lip-sync & tutup mulut (MouthOpen 0.0).
+        Aman dipanggil dari thread mana pun; no-op bila loop belum jalan."""
+        if self._loop is None or self._loop.is_closed():
+            return
+        asyncio.run_coroutine_threadsafe(self._lipsync.stop(), self._loop)
+
     def stop_avatar(self) -> None:
         self._avatar_manager.stop()
         self.wait(3000)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.4.0"
+VERSION = "4.5.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -146,6 +146,9 @@ VTUBE_PLUGIN_DEVELOPER = "Kepin"
 VTUBE_TOKEN_PATH = "config/vtube_token.json"
 VTUBE_MODEL_CONFIG_PATH = "config/vtube_model_config.json"
 VTUBE_RECONNECT_INTERVAL = 5.0
+# v4.5 — batas tunggu balasan VTube Studio per request (detik). VTS yang menggantung
+# tidak boleh membekukan loop avatar / lip-sync selamanya.
+VTUBE_REQUEST_TIMEOUT_SECONDS = 5.0
 
 LIPSYNC_WINDOW_MS = 50
 LIPSYNC_SILENCE_THRESHOLD = 0.05
