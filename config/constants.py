@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.5.0"
+VERSION = "4.6.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -69,6 +69,11 @@ AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS = 800   # v4.3: batas output aksi yang dicat
 # v4.4 — Inspeksi workspace BACA-SAJA (read_file / list_dir).
 AUTOMATION_READ_FILE_MAX_CHARS = 2400       # batas isi file/listing (termasuk penanda) yang ditampilkan & dicatat ke Conversation
 AUTOMATION_READ_FILE_MAX_BYTES = 65536      # batas byte yang dibaca dari disk sebelum didekode
+# v4.6 — rentang baris read_file. Untuk mencapai baris di tengah/akhir file besar, executor
+# MEMINDAI (tanpa menyimpan) hingga batas ini; bagian yang didekode & ditampilkan tetap dibatasi
+# AUTOMATION_READ_FILE_MAX_BYTES / MAX_CHARS. Set sama dengan MAX_BYTES = perilaku "hanya 64 KB pertama".
+AUTOMATION_READ_SCAN_MAX_BYTES = 1048576
+AUTOMATION_MAX_LINE_NUMBER = 10_000_000     # batas wajar nomor baris yang diterima policy
 AUTOMATION_LIST_DIR_MAX_ENTRIES = 50        # batas entri list_dir
 AUTOMATION_READ_TRUNCATION_MARKER = "... [isi file dipotong]"
 

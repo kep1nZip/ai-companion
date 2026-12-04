@@ -115,6 +115,21 @@ def _build_proposal(payload: dict) -> tuple[Optional[ActionProposal], str]:
     if not isinstance(raw_args, list) or not all(isinstance(a, (str, int, float)) and not isinstance(a, bool) for a in raw_args):
         return None, "args harus daftar teks"
 
+    if action_type == "read_file" and ("start_line" in payload or "end_line" in payload):
+        # v4.6: rentang baris sebagai key terpisah -> args posisi (start, end). Bool/non-int ditolak di sini.
+        if raw_args:
+            return None, "gunakan start_line/end_line ATAU args, bukan keduanya"
+        extra = [payload.get("start_line"), payload.get("end_line")]
+        if extra[0] is None and extra[1] is None:
+            extra = []
+        else:
+            if any(isinstance(v, bool) or not isinstance(v, (int, str)) for v in extra if v is not None):
+                return None, "start_line/end_line harus bilangan bulat"
+            extra = [1 if extra[0] is None else extra[0], extra[1]]
+            if extra[1] is None:
+                extra = extra[:1]
+        raw_args = extra
+
     reason = payload.get("reason", "")
     if not isinstance(reason, str):
         reason = ""

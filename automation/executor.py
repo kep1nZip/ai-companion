@@ -28,6 +28,8 @@ from automation.action_types import (
     ACTION_RUN_SAFE_COMMAND,
     ActionExecutionResult,
     ActionProposal,
+    format_line_range,
+    parse_line_range,
 )
 from automation.parser import neutralize_action_markup
 from automation.policy import AutomationPolicy, is_sensitive_name
@@ -38,6 +40,7 @@ from config.constants import (
     AUTOMATION_MAX_OUTPUT_CHARS,
     AUTOMATION_READ_FILE_MAX_BYTES,
     AUTOMATION_READ_FILE_MAX_CHARS,
+    AUTOMATION_READ_SCAN_MAX_BYTES,
     AUTOMATION_READ_TRUNCATION_MARKER,
 )
 from config.logger import logger
@@ -139,6 +142,9 @@ def _windows_clipboard_get() -> str:
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
+_NOTE_MARKER_RE = re.compile(r"\[\s*catatan\s+sistem", re.IGNORECASE)
+
+
 def _bounded(text: str, limit: int, marker: str) -> tuple[str, bool]:
     """Potong ke `limit` karakter TERMASUK penanda (hasil akhir <= limit)."""
     if len(text) <= limit:
@@ -152,6 +158,8 @@ def _clean_text(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = _CONTROL_CHARS.sub("", text)
     text = neutralize_action_markup(text)
+    # v4.6: "[Catatan sistem" di isi file = kemungkinan catatan palsu -> lumpuhkan (jadi "(Catatan sistem").
+    text = _NOTE_MARKER_RE.sub("(Catatan sistem", text)
     return re.sub(r"\n{3,}", "\n\n", text)
 
 
@@ -214,7 +222,7 @@ class ActionExecutor:
             if kind == ACTION_CLIPBOARD_WRITE:
                 return self._clipboard_write(target)
             if kind == ACTION_READ_FILE:
-                return self._read_file(target)
+                return self._read_file(target, args)
             if kind == ACTION_LIST_DIR:
                 return self._list_dir(target)
             return ActionExecutionResult(False, kind, "Jenis aksi tidak didukung.")
@@ -274,10 +282,16 @@ class ActionExecutor:
         shown = _clip(text, AUTOMATION_MAX_CLIPBOARD_CHARS)
         return ActionExecutionResult(True, ACTION_CLIPBOARD_READ, f"Clipboard dibaca ({len(text)} karakter).", shown)
 
-    def _read_file(self, path: str) -> ActionExecutionResult:
+    def _read_file(self, path: str, args: Sequence[str] = ()) -> ActionExecutionResult:
         """Baca-saja & terbatas: paling banyak MAX_BYTES dari disk, harus teks UTF-8
-        (byte NUL/UTF-8 tak valid = biner = ditolak), hasil <= MAX_CHARS termasuk penanda."""
+        (byte NUL/UTF-8 tak valid = biner = ditolak), hasil <= MAX_CHARS termasuk penanda.
+        v4.6: `args` = () | (start,) | (start, end) (sudah dinormalisasi policy) -> baca rentang baris."""
         name = Path(path).name
+        if args:
+            parsed, why = parse_line_range(args)
+            if parsed is None:  # tak mungkin lolos policy; jaga-jaga (fail closed)
+                return ActionExecutionResult(False, ACTION_READ_FILE, f"Rentang baris tidak valid: {why}")
+            return self._read_file_range(path, name, parsed[0], parsed[1])
         with open(path, "rb") as fh:
             chunk = fh.read(AUTOMATION_READ_FILE_MAX_BYTES + 1)
         byte_truncated = len(chunk) > AUTOMATION_READ_FILE_MAX_BYTES
@@ -296,6 +310,75 @@ class ActionExecutor:
         note = " (dipotong)" if cut else ""
         logger.info("Automation read_file: {} byte dibaca, {} karakter ditampilkan{}", len(chunk), len(shown), note)
         return ActionExecutionResult(True, ACTION_READ_FILE, f"File dibaca: {name}{note}.", shown)
+
+    def _read_file_range(self, path: str, name: str, start: int, end: Optional[int]) -> ActionExecutionResult:
+        """v4.6 — Baca baris start..end (1-indexed, inklusif). File dipindai per baris tanpa menyimpan
+        baris sebelum `start`; pemindaian dibatasi AUTOMATION_READ_SCAN_MAX_BYTES, baris terpilih
+        dibatasi MAX_BYTES, keluaran MAX_CHARS (termasuk header & penanda). NUL = biner = ditolak."""
+        selected: list[bytes] = []
+        picked = 0
+        scanned = 0
+        total = 0
+        reached_eof = True
+        byte_cut = False
+        line_limit = AUTOMATION_READ_FILE_MAX_BYTES + 1
+        with open(path, "rb") as fh:
+            while True:
+                raw = fh.readline(line_limit)  # readline(n) membatasi memori untuk baris sangat panjang
+                if not raw:
+                    break
+                scanned += len(raw)
+                if scanned > AUTOMATION_READ_SCAN_MAX_BYTES:
+                    reached_eof = False
+                    break
+                if b"\x00" in raw:
+                    return ActionExecutionResult(False, ACTION_READ_FILE, f"'{name}' berisi data biner, tidak dibaca.")
+                total += 1
+                over_long = len(raw) >= line_limit and not raw.endswith(b"\n")
+                if over_long:
+                    raw = raw[:AUTOMATION_READ_FILE_MAX_BYTES]
+                if total >= start and (end is None or total <= end):
+                    room = AUTOMATION_READ_FILE_MAX_BYTES - picked
+                    if len(raw) > room:
+                        raw = raw[:room]
+                        byte_cut = True
+                    if raw:
+                        selected.append(raw)
+                        picked += len(raw)
+                    if byte_cut or over_long:
+                        byte_cut = True
+                        reached_eof = False
+                        break
+                if end is not None and total >= end:
+                    reached_eof = False  # berhenti di end_line; total baris tak diketahui
+                    break
+                if over_long:
+                    reached_eof = False
+                    break
+        if not selected:
+            if reached_eof:
+                msg = f"File '{name}' hanya memiliki {total} baris; {format_line_range(start, end)} melewati akhir file."
+            else:
+                limit_kb = AUTOMATION_READ_SCAN_MAX_BYTES // 1024
+                msg = f"Baris {start} berada di luar batas baca ({limit_kb} KB pertama file '{name}')."
+            logger.info("Automation read_file range: kosong ({} baris, eof={})", total, reached_eof)
+            return ActionExecutionResult(True, ACTION_READ_FILE, msg, "")
+        try:
+            text = codecs.getincrementaldecoder("utf-8-sig")(errors="strict").decode(b"".join(selected), final=not byte_cut)
+        except UnicodeDecodeError:
+            return ActionExecutionResult(False, ACTION_READ_FILE, f"'{name}' bukan teks UTF-8, tidak dibaca.")
+        last = start + len(selected) - 1
+        known_total = f" dari {total}" if reached_eof else ""
+        header = f"[{name}: baris {start}–{last}{known_total}]" if last != start else f"[{name}: baris {start}{known_total}]"
+        cleaned = _clean_text(text).strip("\n")
+        body, cut = _bounded(cleaned, max(0, AUTOMATION_READ_FILE_MAX_CHARS - len(header) - 1), AUTOMATION_READ_TRUNCATION_MARKER)
+        if byte_cut and not body.endswith(AUTOMATION_READ_TRUNCATION_MARKER):
+            body, _ = _bounded(body + AUTOMATION_READ_TRUNCATION_MARKER, max(0, AUTOMATION_READ_FILE_MAX_CHARS - len(header) - 1), AUTOMATION_READ_TRUNCATION_MARKER)
+        cut = cut or byte_cut
+        shown = f"{header}\n{body}"
+        note = " (dipotong)" if cut else ""
+        logger.info("Automation read_file range: {}–{}, {} byte dipilih, {} karakter ditampilkan{}", start, last, picked, len(shown), note)
+        return ActionExecutionResult(True, ACTION_READ_FILE, f"File dibaca: {name} ({format_line_range(start, None if end is None else last)}){note}.", shown)
 
     def _list_dir(self, path: str) -> ActionExecutionResult:
         """Daftar entri non-tersembunyi, terurut (folder dulu), maks N entri. Entri

@@ -11,6 +11,7 @@ import inspect
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -569,8 +570,9 @@ with tempfile.TemporaryDirectory() as tmp:
     env = {k: v for k, v in os.environ.items() if k != "CONVERSATION_HISTORY_MAX_MESSAGES"}
     code = "import dotenv; dotenv.load_dotenv=lambda *a, **k: False; import config.constants as K, config.settings as S; print(K.VERSION, S.CONVERSATION_HISTORY_MAX_MESSAGES)"
     chk = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
-    check("T10 VERSION == '4.5.0' dan CONVERSATION_HISTORY_MAX_MESSAGES is None (proses bersih tanpa .env mesin)", K.VERSION == "4.5.0" and chk.stdout.split() == ["4.5.0", "None"])
-    check("T10 VERSION didefinisikan sekali di config/constants.py", '"4.5.0"' in (ROOT / "config" / "constants.py").read_text(encoding="utf-8"))
+    ver_t = lambda v: tuple(int(x) for x in v.split("."))
+    check("T10 VERSION >= '4.5.0' (v4.6+ boleh menaikkan) dan CONVERSATION_HISTORY_MAX_MESSAGES is None (proses bersih tanpa .env mesin)", ver_t(K.VERSION) >= (4, 5, 0) and ver_t(chk.stdout.split()[0]) >= (4, 5, 0) and chk.stdout.split()[1] == "None")
+    check("T10 VERSION didefinisikan sekali di config/constants.py", len(re.findall(r'^VERSION = "', (ROOT / "config" / "constants.py").read_text(encoding="utf-8"), re.M)) == 1)
     check("T10 database/memory.db asli: hash tidak berubah selama tes ini", sha(REAL_DB) == REAL_HASH_BEFORE)
     check("T10 tes tidak menyentuh config/vtube_token.json milik Teacher", sha(TOKEN_FILE) == TOKEN_BEFORE)
     check("T10 tak ada tabel SQLite baru / LLM kedua: file v4.5 tak mengandung CREATE TABLE & tak memanggil generate()",

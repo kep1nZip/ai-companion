@@ -21,6 +21,7 @@ from automation.action_types import (
     ACTION_RUN_SAFE_COMMAND,
     ActionProposal,
     ValidationResult,
+    parse_line_range,
 )
 from config.constants import (
     AUTOMATION_ALLOWED_COMMANDS,
@@ -321,7 +322,7 @@ class AutomationPolicy:
         workspace utama) -> resolve() (menyelesaikan `..` & symlink) -> HARUS di
         dalam salah satu workspace -> nama sensitif (path asli DAN hasil resolve)
         -> jenis (file/folder) -> ekstensi biner. Hanya stat(); isi file TIDAK dibuka."""
-        if p.args:
+        if p.args and kind != ACTION_READ_FILE:  # v4.6: read_file boleh start_line/end_line (divalidasi terpisah)
             return None, f"{kind} tidak menerima argumen."
         raw = p.target.strip().strip('"').strip("'").strip()
         if not raw:
@@ -367,7 +368,15 @@ class AutomationPolicy:
 
     def _validate_read_file(self, p: ActionProposal) -> ValidationResult:
         resolved, reason = self._resolve_inspect_target(p, ACTION_READ_FILE)
-        return _reject(reason) if resolved is None else ValidationResult(True, "", str(resolved), ())
+        if resolved is None:
+            return _reject(reason)
+        # v4.6: path SELALU divalidasi lebih dulu (workspace/sensitif/biner); lalu rentang baris. Gagal = tolak.
+        parsed, why = parse_line_range(p.args)
+        if parsed is None:
+            return _reject(why)
+        start, end = parsed
+        norm = () if not p.args else ((str(start),) if end is None else (str(start), str(end)))
+        return ValidationResult(True, "", str(resolved), norm)
 
     def _validate_list_dir(self, p: ActionProposal) -> ValidationResult:
         resolved, reason = self._resolve_inspect_target(p, ACTION_LIST_DIR)

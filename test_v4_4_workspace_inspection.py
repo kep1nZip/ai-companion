@@ -417,7 +417,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("T13 ALL_ACTION_TYPES memuat read_file & list_dir (dan 6 aksi lama tetap)", {"read_file", "list_dir", "open_app", "open_url", "open_folder", "clipboard_read", "clipboard_write", "run_safe_command"} == set(__import__("automation").ALL_ACTION_TYPES))
     check("T13 jenis aksi tulis/hapus/rename TIDAK ada: write_file/delete_file/edit_file/move_file ditolak", all(not ok(P0, prop(k, "a.py")) for k in ("write_file", "delete_file", "edit_file", "move_file", "rename_file", "append_file", "mkdir")))
     check("T13 tak ada API tulis/hapus di automation/ (os.remove/unlink/rmtree/rename/write_text/write_bytes/open(...'w'))", not re.search(r"os\.remove|unlink|rmtree|shutil\.move|os\.rename|\.rename\(|write_text|write_bytes|os\.mkdir|makedirs|open\([^)]*['\"][wax+]b?['\"]", inspect_srcs))
-    check("T13 executor membaca file hanya dengan mode 'rb'", re.findall(r"open\(path, \"([^\"]+)\"", inspect_srcs) == ["rb"])
+    check("T13 executor membaca file hanya dengan mode 'rb'", (lambda m: len(m) >= 1 and set(m) == {"rb"})(re.findall(r"open\(path, \"([^\"]+)\"", inspect_srcs)))
     imported = set()
     for f in os.listdir(ROOT / "automation"):
         if f.endswith(".py"):

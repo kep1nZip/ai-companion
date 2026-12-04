@@ -1,6 +1,8 @@
 # 🌸 Arona AI Companion
 
-> A modular desktop AI Companion powered by Google Gemini, featuring memory, emotions, voice, vision, and Live2D avatar integration.
+> A modular desktop AI Companion powered by Google Gemini or a local LM Studio model, featuring streaming chat, memory, emotions, voice, vision, safe desktop automation, and Live2D avatar integration.
+>
+> **Current version: v4.6.0**
 
 ![Python](https://img.shields.io/badge/Python-3.13-blue)
 ![Gemini](https://img.shields.io/badge/Google-Gemini%202.5-orange)
@@ -23,6 +25,8 @@ Unlike a traditional chatbot, Arona is designed as a long-term AI companion capa
 - 🎙️ Voice interaction
 - 👀 Vision understanding
 - 🎭 Live2D / VTube Studio integration
+- ⚡ Real-time streaming replies (text and voice)
+- 🧭 Safe, confirmation-gated desktop actions (open app/URL/folder, read-only file inspection)
 
 The project focuses on **AI Software Engineering**, emphasizing modular architecture, maintainability, and extensibility rather than simply wrapping an LLM API.
 
@@ -47,30 +51,22 @@ while maintaining clean software architecture.
 # 🏗 Architecture
 
 ```
-Teacher
+Teacher (text / microphone)
         │
         ▼
- Companion
-        │
-        ├──────────────┐
-        ▼              ▼
-Behavior Engine     Vision
-        │              │
-        └──────┬───────┘
-               ▼
-        Context Builder
-               │
-               ▼
-            Gemini
-               │
-       ┌───────┴────────┐
-       ▼                ▼
-   Voice Manager    Avatar Manager
-       ▼                ▼
-      Audio         VTube Studio
+ Companion  ── chat_stream() ──►  Provider (Gemini | Local LM Studio)
+   │  │  │
+   │  │  └── Automation (parser → policy → ActionConfirmCard → executor)
+   │  └───── Behavior Engine · Vision · Memory · Session Episodes
+   ▼
+Context Builder
+   │
+   ├── ChatWorker / VoiceStreamWorker ──► progressive chat bubble
+   ├── Voice Manager ──► single-pass TTS ──► Audio
+   └── Avatar Manager ──► VTube Studio (expression once per reply, lip-sync)
 ```
 
-The Companion acts as the application orchestrator.
+The Companion acts as the single application orchestrator. Streaming voice turns and typed turns share the same `chat_stream()` pipeline.
 
 Each subsystem is independent and follows the Single Responsibility Principle.
 
@@ -80,7 +76,8 @@ Each subsystem is independent and follows the Single Responsibility Principle.
 
 ## Core
 
-- Google Gemini 2.5 Flash
+- Google Gemini or local LM Studio (OpenAI-compatible) providers
+- Real-time streaming via `Companion.chat_stream()` (idle-timeout for slow local models)
 - Modular Prompt System
 - Conversation Manager
 - Context Builder
@@ -94,6 +91,7 @@ Each subsystem is independent and follows the Single Responsibility Principle.
 - SQLite Memory
 - Persistent Conversations
 - Long-term User Information
+- Cross-session continuity: short session summaries stored in the `session_episodes` table
 
 ---
 
@@ -112,20 +110,31 @@ Behavior dynamically affects responses through **Ephemeral Context Injection**.
 
 ## Voice
 
-- Speech-to-Text
-- Gemini Native TTS
-- Voice Manager
+- Speech-to-Text (Whisper)
+- Gemini Native TTS (spoken once on the finished, clean reply; speaker toggle 🔊/🔇)
+- Voice Manager + `VoiceStreamWorker`: voice input streams into the chat bubble like typed chat
 - Audio Playback
 
 ---
 
 ## Avatar
 
-- VTube Studio Integration
-- Lip Sync
+- VTube Studio Integration (works with default built-in models; no custom rig required)
+- Lip Sync (mouth returns to 0.0 when speech ends or is muted)
 - Halo System
-- Facial Expressions
+- Facial Expressions (once per finished reply, de-duplicated, silent fallback when a hotkey is missing or VTube Studio is offline)
 - Idle Animation
+
+---
+
+## Desktop Automation (safe, read-only inspection)
+
+Arona may *propose* one action per reply; nothing runs until Teacher presses **Jalankan** on the `ActionConfirmCard`.
+
+- Actions: `open_app` (allowlist), `open_url`, `open_folder`, `clipboard_read`, `clipboard_write`, `run_safe_command` (fixed read-only commands), `read_file`, `list_dir`
+- `read_file` accepts an optional line range (`start_line` / `end_line`, 1-indexed, inclusive), e.g. *"Baca file ai/companion.py baris 1 sampai 40"*
+- Hard limits: workspace containment, sensitive files (`.env`, databases, tokens, `.git`) and binary files are refused, output is capped at 2400 characters
+- Implemented in the `automation/` package (no Qt, no LLM)
 
 ---
 
@@ -142,17 +151,17 @@ Behavior dynamically affects responses through **Ephemeral Context Injection**.
 # 📁 Project Structure
 
 ```
-ai/
-avatar/
-behavior/
-config/
-database/
-docs/
-memory/
-prompts/
-speech/
-ui/
-vision/
+ai/           orchestrator (companion.py), context/prompt builders, providers/
+automation/   safe desktop actions: parser, policy, intent, executor
+avatar/       VTube Studio client, lip-sync, expressions, idle animation
+behavior/     emotion, mood, relationship, internal state
+config/       constants.py, settings.py (.env), logger
+database/     SQLite memory
+docs/         design specs and changelogs
+prompts/      prompt files (incl. automation_rules.txt)
+speech/       STT, TTS, recorder, player, voice manager
+ui/           PySide6 GUI and worker threads
+vision/       screen capture and analysis
 ```
 
 Each module is isolated and independently testable.
@@ -164,7 +173,7 @@ Each module is isolated and independently testable.
 | Category | Technology |
 |-----------|------------|
 | Language | Python 3.13 |
-| AI | Google Gemini 2.5 Flash |
+| AI | Google Gemini or local LM Studio (e.g. Qwen3-VL-8B) |
 | Vision | Gemini Vision |
 | TTS | Gemini Native TTS |
 | STT | Whisper |
@@ -196,15 +205,24 @@ Each module is isolated and independently testable.
 
 ---
 
-## 🚧 Phase 3 — Intelligence
+## ✅ Phase 3 — Intelligence
 
 - Vision System
 - Routine System
 - Autonomous Behaviors
+- Context quality series (v3.x)
 
 ---
 
-## 🔮 Phase 4 — Release
+## ✅ Phase 4 — Streaming & Safe Automation (v4.x)
+
+- v4.0 streaming · v4.1 cross-session continuity · v4.2 safe desktop automation
+- v4.3 action feedback · v4.4 read-only workspace inspection · v4.5 voice streaming & Live2D sync
+- v4.6 `read_file` line ranges + documentation sync
+
+---
+
+## 🔮 Phase 5 — Release
 
 - Plugin/API Support
 - Performance Optimization
@@ -227,6 +245,8 @@ Including:
 - Changelog
 - Technical Stack
 - Design Specifications
+
+For contributors and AI assistants, `ARONA_HANDOFF_CONTEXT.md` (project root) is the up-to-date architecture and workflow reference.
 
 ---
 
@@ -281,13 +301,28 @@ Example
 
 ```env
 GEMINI_API_KEY=YOUR_API_KEY
+AI_PROVIDER=gemini            # or: local (LM Studio)
+ARONA_SPEECH_ENABLED=true
+ARONA_AUTOMATION_ENABLED=true
+ARONA_CROSS_SESSION_ENABLED=true
+# Optional: ARONA_ALLOWED_APPS, ARONA_ALLOWED_WORKSPACES, ARONA_INITIATIVE_ENABLED
+# Local provider: LOCAL_PROVIDER_BASE_URL, LOCAL_PROVIDER_MODEL_NAME, LOCAL_PROVIDER_TIMEOUT, LOCAL_PROVIDER_MAX_TOKENS
 ```
 
 Run
 
 ```bash
-python main.py
+python main_gui.py   # desktop GUI
+python main.py       # command-line chat
 ```
+
+Run an offline test (example)
+
+```bash
+python test_v4_6_qol_docs_sync.py
+```
+
+See `ARONA_HANDOFF_CONTEXT.md` for the full list of test suites and `.env` settings.
 
 ---
 
