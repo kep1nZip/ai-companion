@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.6.0"
+VERSION = "4.7.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -165,6 +165,18 @@ IDLE_BLINK_DURATION = 0.15
 IDLE_DOUBLE_BLINK_CHANCE = 0.1
 IDLE_BREATHING_CYCLE_SECONDS = 4.0
 IDLE_BREATHING_AMPLITUDE = 0.5
+
+# v4.7 — Panel avatar 2D PNG bawaan aplikasi (tanpa VTube Studio). Sprite milik
+# Teacher: assets/avatar/<ekspresi>_closed.png & <ekspresi>_open.png.
+AVATAR_PANEL_ENABLED_DEFAULT = True
+AVATAR_ASSETS_DIR = "assets/avatar"
+AVATAR_MOUTH_OPEN_THRESHOLD = 0.25   # nilai MouthOpen >= ini -> sprite *_open
+AVATAR_IDLE_INTERVAL_MS = 60         # interval QTimer gerak idle panel
+AVATAR_IDLE_BOB_PIXELS = 4           # amplitudo naik-turun (+-px)
+AVATAR_BLINK_MIN_SECONDS = 3.0
+AVATAR_BLINK_MAX_SECONDS = 6.0
+AVATAR_BLINK_DURATION_SECONDS = 0.15
+AVATAR_ENERGY_SLEEPY_MAX = 20        # energi <= ini -> ekspresi sleepy (sama dgn aturan mood v0.6)
 
 VISION_MODEL_NAME = "gemini-3.6-flash"
 VISION_DEFAULT_TTL = 30.0

@@ -42,14 +42,16 @@ from ai.commands import is_command, run_command
 from speech.voice_manager import VoiceManager, VoiceState
 from avatar.avatar_manager import AvatarManager  # <-- Tambahan Import Avatar
 from avatar.vtube import VTubeStudioClient  # <-- Tambahan Import Avatar
-from avatar.expression import HaloMapper  # <-- Tambahan Import Avatar
+from avatar.expression import HaloMapper, Expression, resolve_expression  # <-- Tambahan Import Avatar (v4.7: resolve_expression)
+from ui.avatar_panel import AvatarPanel  # <-- v4.7
 from avatar.parameter_mapper import ParameterMapper  # <-- Tambahan Import Avatar
 from config.constants import (
     APP_NAME, VERSION, MODEL_NAME, TTS_MODEL_NAME, TTS_VOICE_NAME, STT_MODEL_SIZE,
     VTUBE_STUDIO_URL, VTUBE_PLUGIN_NAME, VTUBE_PLUGIN_DEVELOPER,
     VTUBE_TOKEN_PATH, VTUBE_MODEL_CONFIG_PATH, VTUBE_RECONNECT_INTERVAL,  # <-- Tambahan Konstanta VTube
+    AVATAR_ASSETS_DIR, AVATAR_ENERGY_SLEEPY_MAX,  # <-- v4.7
 )
-from config.settings import GEMINI_API_KEY, SPEECH_ENABLED, INITIATIVE_ENABLED
+from config.settings import GEMINI_API_KEY, SPEECH_ENABLED, INITIATIVE_ENABLED, AVATAR_PANEL_ENABLED
 from config.logger import logger
 from developer.performance_debug import PerformanceTracker
 from developer.developer import DeveloperService
@@ -188,6 +190,7 @@ class MainWindow(QMainWindow):
         self._settings_service = SettingsService()
         self._settings_page = SettingsPage(self._settings_service)
         self._settings_page.open_developer_dashboard_requested.connect(self._handle_open_developer_dashboard)
+        self._settings_page.avatar_panel_toggled.connect(self._on_avatar_panel_toggled)  # v4.7
         # v3.1 Phase 6 — pola IDENTIK baris di atas.
         self._settings_page.restart_requested.connect(self._handle_restart_requested)
         # v1.5: VisionPage reuses self._companion directly — Vision.capture()/
@@ -308,9 +311,52 @@ class MainWindow(QMainWindow):
 
         content_layout.addWidget(input_row)
 
-        return content
+        # v4.7: panel avatar PNG di kolom kanan, di samping ChatArea. Menyembunyikan
+        # diri (kolom runtuh) bila dimatikan / belum ada PNG valid di assets/avatar/.
+        avatar_dir = Path(__file__).resolve().parent.parent / AVATAR_ASSETS_DIR
+        page = QWidget()
+        # Panel dibuat SEBAGAI ANAK halaman ini: setVisible(True) tak pernah memunculkan
+        # jendela top-level sementara sebelum masuk layout.
+        self._avatar_panel = AvatarPanel(avatar_dir, enabled=AVATAR_PANEL_ENABLED, parent=page)
+        self._avatar_worker.mouth_changed.connect(self._avatar_panel.set_mouth_value)
+
+        page_layout = QHBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
+        page_layout.addWidget(content, stretch=1)
+        page_layout.addWidget(self._avatar_panel)
+        return page
+
+    # ---------- Avatar Panel PNG (v4.7) ----------
+
+    def _update_avatar_panel(self, reply: str, behavior_state) -> None:
+        """Pilih ekspresi sprite dari balasan + state perilaku (murni, tanpa LLM).
+        Defensif: state yang tak lengkap tidak boleh mengganggu alur balasan."""
+        try:
+            emotion = getattr(getattr(behavior_state, "emotion", None), "current", None)
+            internal = getattr(behavior_state, "internal", None)
+            mood = getattr(internal, "mood", None)
+            energy = getattr(getattr(internal, "energy", None), "value", None)
+            expression = resolve_expression(
+                reply,
+                getattr(emotion, "value", None),
+                getattr(mood, "value", None),
+                energy,
+                AVATAR_ENERGY_SLEEPY_MAX,
+            )
+            self._avatar_panel.set_expression(expression)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Pembaruan ekspresi panel avatar dilewati: {}", e)
+
+    def _avatar_panel_thinking(self) -> None:
+        self._avatar_panel.set_expression(Expression.THINKING)
+
+    def _on_avatar_panel_toggled(self, enabled: bool) -> None:
+        self._avatar_panel.set_enabled(enabled)
+        self.statusBar().showMessage("Panel avatar: " + ("nyala" if enabled else "mati"), 3000)
 
     # ---------- Navigation (v1.1) ----------
+
 
     def _on_navigate(self, page_name: str) -> None:
         widget = self._page_widgets.get(page_name)
@@ -341,6 +387,7 @@ class MainWindow(QMainWindow):
 
         # v4.0: bubble Arona dibuat sekali (placeholder), diisi progresif.
         self._chat_area.start_streaming_message()
+        self._avatar_panel_thinking()  # v4.7: menunggu balasan = ekspresi thinking
 
         self._worker = ChatWorker(self._companion, text)
         self._worker.chunk_received.connect(self._on_reply_chunk)
@@ -388,6 +435,7 @@ class MainWindow(QMainWindow):
 
         behavior_state = self._companion.current_behavior_state()
         self._avatar_worker.apply_mood(behavior_state.internal.mood.value)
+        self._update_avatar_panel(reply, behavior_state)  # v4.7
 
     # ---------- Safe Desktop Automation (v4.2) ----------
 
@@ -432,6 +480,8 @@ class MainWindow(QMainWindow):
     def _handle_speech_toggle(self) -> None:
         enabled = not self._voice_manager.speech_enabled
         self._voice_manager.set_speech_enabled(enabled)
+        if not enabled:
+            self._avatar_panel.reset_mouth()  # v4.7: di-mute -> mulut panel tertutup
         self._settings_service.save_speech_enabled(enabled)
         self._refresh_speech_button()
         self.statusBar().showMessage("Suara Arona: " + ("nyala" if enabled else "mati"), 3000)
@@ -454,6 +504,7 @@ class MainWindow(QMainWindow):
         self._speak_worker.start()
 
     def _on_speak_finished(self) -> None:
+        self._avatar_panel.reset_mouth()  # v4.7
         self._mic_button.setEnabled(True)
         self.statusBar().showMessage("Ready", 2000)
 
@@ -462,6 +513,7 @@ class MainWindow(QMainWindow):
         # terlihat (diberi penanda) tetapi TIDAK ada di Conversation/memory
         # (lihat Companion.chat_stream); bila belum ada teks, bubble dibuang.
         self._close_interrupted_stream()
+        self._avatar_panel.reset_mouth()  # v4.7
         self._chat_area.add_message(message, is_user=False)
         self.statusBar().showMessage("Error", 3000)
         self._set_text_input_enabled(True)
@@ -536,6 +588,7 @@ class MainWindow(QMainWindow):
 
         behavior_state = self._companion.current_behavior_state()
         self._avatar_worker.apply_mood(behavior_state.internal.mood.value)
+        self._update_avatar_panel(reply, behavior_state)  # v4.7
 
     def _set_text_input_enabled(self, enabled: bool) -> None:
         self._input_box.setEnabled(enabled)
@@ -580,6 +633,7 @@ class MainWindow(QMainWindow):
         self._chat_area.add_message(user_text, is_user=True)
         logger.info("Voice message sent from GUI: {}", user_text)
         self._chat_area.start_streaming_message()
+        self._avatar_panel_thinking()  # v4.7
         self.statusBar().showMessage("Thinking...")
 
     def _on_voice_chunk(self, chunk: str) -> None:
@@ -601,9 +655,11 @@ class MainWindow(QMainWindow):
         self._avatar_worker.request_reaction(reply)
         behavior_state = self._companion.current_behavior_state()
         self._avatar_worker.apply_mood(behavior_state.internal.mood.value)
+        self._update_avatar_panel(reply, behavior_state)  # v4.7
 
     def _on_voice_stream_aborted(self, message: str) -> None:
         self._close_interrupted_stream()
+        self._avatar_panel.reset_mouth()  # v4.7
         self._chat_area.add_message(message, is_user=False)
         self.statusBar().showMessage("Error", 3000)
         self._reset_voice_ui()
@@ -628,9 +684,11 @@ class MainWindow(QMainWindow):
 
         behavior_state = self._companion.current_behavior_state()
         self._avatar_worker.apply_mood(behavior_state.internal.mood.value)
+        self._update_avatar_panel(reply, behavior_state)  # v4.7
         
     def _on_voice_error(self, message: str) -> None:
         self._close_interrupted_stream()
+        self._avatar_panel.reset_mouth()  # v4.7
         self._chat_area.add_message(message, is_user=False)
         self.statusBar().showMessage("Error", 3000)
         self._reset_voice_ui()
@@ -750,6 +808,7 @@ class MainWindow(QMainWindow):
             self._companion.finalize_session()
         except Exception as e:  # noqa: BLE001 — penutupan tidak boleh gagal karena ini
             logger.warning("Finalisasi sesi saat menutup gagal: {}", e)
+        self._avatar_panel.shutdown()  # v4.7: hentikan timer idle panel
         self._avatar_worker.stop_avatar()  # <-- Menghentikan worker avatar sebelum keluar
         # v1.5.2 spec §34/§48: scheduler Auto Vision (kalau sedang jalan)
         # TIDAK BOLEH bertahan setelah aplikasi ditutup — shutdown() men-stop

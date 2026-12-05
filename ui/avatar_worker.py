@@ -16,6 +16,7 @@ from config.constants import (
 )
 from avatar.blink import BlinkAnimator
 from avatar.breathing import BreathingAnimator
+from config.logger import logger
 
 
 class AvatarWorker(QThread):
@@ -25,6 +26,10 @@ class AvatarWorker(QThread):
     menyentuh AvatarManager/VTubeStudioClient langsung."""
 
     state_changed = Signal(str)
+    # v4.7: nilai MouthOpen (0.0..1.0) untuk panel avatar PNG di jendela utama.
+    # Diemit dari thread asyncio (koneksi antar-thread -> antrean ke GUI thread)
+    # TERLEPAS dari status VTube Studio: panel tidak bergantung pada VTS.
+    mouth_changed = Signal(float)
 
     def __init__(self, avatar_manager: AvatarManager):
         super().__init__()
@@ -56,6 +61,10 @@ class AvatarWorker(QThread):
         self.state_changed.emit(state.value)
 
     async def _update_mouth(self, value: float) -> None:
+        try:
+            self.mouth_changed.emit(float(value))
+        except Exception as e:  # noqa: BLE001 — panel tak boleh mengganggu lip-sync VTS
+            logger.debug("Emit mouth_changed gagal: {}", e)
         await self._avatar_manager.update_parameter_layer("lipsync", "MouthOpen", value)
 
     async def _update_idle_parameter(self, layer_name: str, logical_parameter: str, value: float) -> None:

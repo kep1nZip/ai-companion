@@ -6,7 +6,7 @@ from pathlib import Path
 from dotenv import find_dotenv, set_key
 
 from config import constants
-from config.settings import GEMINI_API_KEY, AI_PROVIDER, LOCAL_PROVIDER_MODEL_NAME, MEMORY_PROVIDER, VISION_PROVIDER
+from config.settings import GEMINI_API_KEY, AI_PROVIDER, LOCAL_PROVIDER_MODEL_NAME, MEMORY_PROVIDER, VISION_PROVIDER, AVATAR_PANEL_ENABLED
 from config.logger import logger
 
 
@@ -60,6 +60,15 @@ class SettingsService:
     database, tidak menyentuh JSON baru, tidak menyentuh subsystem lain."""
 
     _VALID_PROVIDERS = ("local", "gemini")  # v2.0 Step 9 §8: cuma provider yang benar2 diimplementasikan
+
+    def __init__(self) -> None:
+        # v4.7: status panel avatar sesi berjalan (awal dari .env). Berlaku langsung;
+        # .env hanya supaya pilihan diingat saat aplikasi dibuka lagi.
+        self._avatar_panel_enabled: bool = bool(AVATAR_PANEL_ENABLED)
+
+    @property
+    def avatar_panel_enabled(self) -> bool:
+        return self._avatar_panel_enabled
 
     def get_snapshot(self) -> SettingsSnapshot:
         return SettingsSnapshot(
@@ -217,6 +226,12 @@ class SettingsService:
         .env yang sama. Berlaku langsung di sesi berjalan (MainWindow);
         .env hanya supaya pilihan diingat saat aplikasi dibuka lagi."""
         self._write_env_key("ARONA_INITIATIVE_ENABLED", "true" if enabled else "false")
+
+    def save_avatar_panel_enabled(self, enabled: bool) -> None:
+        """v4.7 — Simpan pilihan panel avatar PNG (toggle di Settings) ke .env
+        yang sama. Berlaku langsung di sesi berjalan; .env supaya diingat."""
+        self._avatar_panel_enabled = bool(enabled)  # sesi berjalan tetap benar walau tulis .env gagal
+        self._write_env_key("ARONA_AVATAR_PANEL_ENABLED", "true" if enabled else "false")
 
     # ---------- Shared .env write helper ----------
     def _write_env_key(self, key: str, value: str) -> None:

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QScrollArea,
     QFrame,
+    QCheckBox,
 )
 
 from ui.settings_service import SettingsService, SettingsSaveError
@@ -65,6 +66,9 @@ class SettingsPage(QWidget):
     # perubahan provider/model (lihat _handle_apply di bawah) — TIDAK
     # PERNAH untuk perubahan API key saja.
     restart_requested = Signal()
+    # v4.7: toggle panel avatar PNG berlaku LANGSUNG (tanpa Apply/restart); pola sama
+    # dengan Signal lain: SettingsPage tidak menyentuh panel, hanya MEMINTA MainWindow.
+    avatar_panel_toggled = Signal(bool)
 
     def __init__(self, settings_service: SettingsService):
         super().__init__()
@@ -208,6 +212,11 @@ class SettingsPage(QWidget):
         self._vtube_config_value = self._add_readonly_row(layout, "Model Config Path")
         self._vtube_token_value = self._add_readonly_row(layout, "VTube Studio Token")
 
+        # v4.7: panel avatar PNG bawaan aplikasi (di samping Chat). Berlaku langsung.
+        self._avatar_panel_checkbox = QCheckBox("Show built-in avatar panel (PNG sprites in assets/avatar/)")
+        self._avatar_panel_checkbox.toggled.connect(self._on_avatar_panel_checkbox)
+        layout.addWidget(self._avatar_panel_checkbox)
+
         # ---------- Developer Tools (v1.7) ----------
         layout.addWidget(self._section_label("Developer Tools"))
         self._developer_button = QPushButton("Open Developer Dashboard")
@@ -268,8 +277,20 @@ class SettingsPage(QWidget):
         super().showEvent(event)
         self._load_snapshot()
 
+    def _on_avatar_panel_checkbox(self, checked: bool) -> None:
+        try:
+            self._service.save_avatar_panel_enabled(checked)
+        except SettingsSaveError as e:
+            logger.warning("Settings GUI: simpan toggle panel avatar gagal: {}", e)
+        except Exception as e:  # noqa: BLE001 — toggle tetap berlaku di sesi ini
+            logger.warning("Settings GUI: simpan toggle panel avatar gagal: {}", e)
+        self.avatar_panel_toggled.emit(bool(checked))
+
     def _load_snapshot(self) -> None:
         snapshot = self._service.get_snapshot()
+        self._avatar_panel_checkbox.blockSignals(True)
+        self._avatar_panel_checkbox.setChecked(bool(getattr(self._service, "avatar_panel_enabled", True)))
+        self._avatar_panel_checkbox.blockSignals(False)
 
         self._version_value.setText(snapshot.version)
         self._theme_value.setText(f"{snapshot.theme} (only theme currently available)")

@@ -73,6 +73,12 @@ SPEECH_ENABLED = os.getenv("ARONA_SPEECH_ENABLED", "true").strip().lower() not i
 # (yang hanya membisukan suara). Default: nyala. "0/false/no/off" = mati.
 INITIATIVE_ENABLED = os.getenv("ARONA_INITIATIVE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 
+# v4.7 — Panel avatar 2D PNG di jendela utama menyala/mati (toggle di Settings,
+# disimpan ke .env oleh SettingsService.save_avatar_panel_enabled). Default:
+# nyala; panel tetap tersembunyi otomatis bila belum ada PNG valid.
+# "0/false/no/off" = mati.
+AVATAR_PANEL_ENABLED = os.getenv("ARONA_AVATAR_PANEL_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
 # v4.1 — Cross-Session Continuity (episode memory) menyala/mati. Default:
 # nyala. "0/false/no/off" = mati: tidak ada episode yang dicatat maupun
 # disuntik ke konteks (tabel session_episodes tetap ada tapi tidak disentuh).

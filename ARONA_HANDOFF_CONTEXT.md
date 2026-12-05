@@ -1,7 +1,7 @@
 # ARONA AI COMPANION — HANDOFF CONTEXT (untuk chat baru)
 
 > Dokumen ini + `.zip` proyek = semua yang dibutuhkan chat baru. Baca bagian 0–3 dulu; sisanya referensi.
-> Terakhir diperbarui: setelah milestone **v4.6.0** (Documentation Sync & Read-File Line Range QoL). Bahasa komunikasi dengan user: **Bahasa Indonesia santai**.
+> Terakhir diperbarui: setelah milestone **v4.7.0** (Built-In 2D PNG Avatar Panel & Expression Alignment; sebelumnya v4.6.0 Documentation Sync & Read-File Line Range QoL). Bahasa komunikasi dengan user: **Bahasa Indonesia santai**.
 
 ---
 
@@ -13,7 +13,7 @@ Langkah pertama chat baru:
 1. Ekstrak zip ke `/home/claude/<nama>` (**sandbox bisa ter-reset di tengah chat** → simpan zip asli di tempat aman supaya bisa diekstrak ulang; bila zip tak memuat semua perubahan terbaru, rekonstruksi dari zip asli + file hasil tiap milestone di `/mnt/user-data/outputs/`).
 2. Verifikasi zip sudah memuat pekerjaan terbaru (perintah di §9).
 3. Jangan mengaudit ulang hal yang sudah selesai (§5–§6). Fokus ke permintaan baru atau daftar terbuka (§8).
-4. Sejarah lengkap v0.1 → v3.10 ada di `docs/CLAUDE-CONTEXT_DESIGN-SPEC_VERSION/` dan `docs/audit-changelog/`; gaya kode di `CODE_STYLE.md`; checklist rilis lama di `V1.0_AUDIT_CHECKLIST.md`. Laporan eksekusi v4.x: `V4.0`…`V4.6_EXECUTION_REPORT.md` (bila ikut dikirim user).
+4. Sejarah lengkap v0.1 → v3.10 ada di `docs/CLAUDE-CONTEXT_DESIGN-SPEC_VERSION/` dan `docs/audit-changelog/`; gaya kode di `CODE_STYLE.md`; checklist rilis lama di `V1.0_AUDIT_CHECKLIST.md`. Laporan eksekusi v4.x: `V4.0`…`V4.7_EXECUTION_REPORT.md` (bila ikut dikirim user).
 
 ---
 
@@ -51,9 +51,9 @@ Fokus proyek: arsitektur modular & maintainable, bukan sekadar membungkus LLM.
 | `vision/` | Screen capture + analyzer (Gemini/Local), mode OFF/MANUAL/AUTO |
 | `routine/`, `initiative/` | Jadwal rutin dan keputusan Arona memulai obrolan (decision-only) |
 | `speech/` | `voice_manager.py`, `tts.py`, `whisper.py`, `recorder.py`, `player.py` |
-| `avatar/` | VTube Studio: `vtube.py`, `avatar_manager.py`, `lipsync.py`, `expression.py`, `parameter_mapper.py`, idle/blink/breathing |
+| `avatar/` | VTube Studio: `vtube.py`, `avatar_manager.py`, `lipsync.py`, `expression.py` (+ pemetaan Emotion/Mood → Expression, v4.7), `parameter_mapper.py`, idle/blink/breathing; **`sprite_resolver.py`** (pemilih sprite PNG murni, v4.7) |
 | `database/` | `memory_manager.py`, `memory.db` (**data asli user — jangan diubah/ditimpa**) |
-| `ui/` | Semua kode Qt: `window.py`, `chat.py` (ChatArea streaming + `ActionConfirmCard`), `chat_worker.py`, `voice_worker.py`, `action_worker.py`, `avatar_worker.py`, `theme.py`, halaman Memory/Voice/Avatar/Vision/Routine/Settings |
+| `ui/` | Semua kode Qt: `window.py`, `chat.py` (ChatArea streaming + `ActionConfirmCard`), `chat_worker.py`, `voice_worker.py`, `action_worker.py`, `avatar_worker.py`, `avatar_panel.py` (panel PNG v4.7), `theme.py`, halaman Memory/Voice/Avatar/Vision/Routine/Settings |
 | `developer/` | Developer Dashboard/debug snapshot |
 | `prompts/` | `identity.txt`, `personality.txt`, `behavior.txt`, `halo.txt`, `relationship.txt`, `speaking_style.txt`, `system_rules.txt`, `automation_rules.txt` (aturan aksi desktop, disuntik hanya bila relevan) |
 | `config/` | `constants.py` (semua angka/konfigurasi, `VERSION`), `settings.py` (env), `logger.py`, `vtube_model_config.json` |
@@ -92,6 +92,7 @@ Entry point GUI: `main_gui.py`. Chat CLI: `main.py`.
 | `ARONA_SPEECH_ENABLED` | suara nyala/mati (tombol 🔊/🔇 menulis ke sini) |
 | `ARONA_INITIATIVE_ENABLED` | pesan inisiatif Arona (tombol di GUI) |
 | `ARONA_CROSS_SESSION_ENABLED` | ringkasan episode antar-sesi (v4.1) |
+| `ARONA_AVATAR_PANEL_ENABLED` | panel avatar PNG bawaan di samping Chat (v4.7, default nyala; toggle di Settings menulis ke sini) |
 | `ARONA_AUTOMATION_ENABLED` | saklar otomasi desktop (v4.2+); mati = aturan tak disuntik, tag diabaikan |
 | `ARONA_ALLOWED_APPS` | aplikasi tambahan `nama:exe` (pisah `,`/`;`); notepad, calc/calculator, explorer sudah bawaan |
 | `ARONA_ALLOWED_WORKSPACES` | folder absolut tambahan untuk `read_file`/`list_dir` (pisah `;` atau `,`); folder proyek selalu workspace utama |
@@ -117,7 +118,8 @@ v0.x–v2.x: fondasi (memory, voice, avatar, behavior, vision, routine, initiati
 | v4.3 | **Action feedback**: hasil aksi dicatat ke `Conversation` sebagai `[Catatan sistem …]` (≤ `AUTOMATION_CONTEXT_OUTPUT_MAX_CHARS`); netralisasi "Teacher" di pesan error suara |
 | v4.4 (+4.4.1) | **Inspeksi workspace baca-saja**: `read_file`, `list_dir`; workspace containment (`resolve()` + `is_relative_to`), blocklist sensitif/biner, batas `AUTOMATION_READ_FILE_MAX_CHARS`=2400, `neutralize_action_markup`; v4.4.1 `cut_forged_note` membuang "[Catatan sistem" palsu buatan model |
 | v4.5 | **Voice streaming & Live2D sync**: `VoiceManager.stop_recording_and_stream`, `VoiceStreamWorker`, bubble progresif dari suara, `ActionConfirmCard` untuk permintaan via suara, TTS sekali pada teks bersih; avatar model-agnostic (dedup ekspresi, hotkey hilang/VTS offline tanpa spam log, reset mulut ke 0.0, `stop_lipsync`) |
-| **v4.6** | **Rentang baris `read_file`** (`start_line`/`end_line`) + sinkronisasi dokumentasi ini dan `README.md` |
+| v4.6 (4.6.0) | Rentang baris `read_file` (`start_line`/`end_line`) + sinkronisasi dokumentasi ini dan `README.md` |
+| **v4.7** | **Panel avatar 2D PNG bawaan**: `avatar/sprite_resolver.py` (murni, fallback `<ekspresi>_<mulut>` → `neutral_<mulut>` → `neutral_closed` → `None`, tahan berkas korup/0-byte, dedup), `ui/avatar_panel.py` di kolom kanan Chat (sembunyi otomatis bila mati/tanpa PNG valid, bob + kedip ringan, mulut dari sinyal `AvatarWorker.mouth_changed`, selalu kembali tertutup saat selesai/mute/error), toggle Settings `ARONA_AVATAR_PANEL_ENABLED`; `surprised→excited`, `proud→happy`; pemicu thinking/sleepy/worried; catatan blokir kebijakan lebih jelas |
 
 ---
 
@@ -139,6 +141,8 @@ v0.x–v2.x: fondasi (memory, voice, avatar, behavior, vision, routine, initiati
 
 **VTube Studio (model-agnostic):** `avatar/vtube.py` (`trigger_hotkey` mengembalikan `False` pada `APIError`; timeout `VTUBE_REQUEST_TIMEOUT_SECONDS`), `avatar/avatar_manager.py` (dedup ekspresi berurutan, cache hotkey yang tak ada di model, deteksi putus + sambung ulang, log VTS offline INFO sekali lalu DEBUG), `avatar/lipsync.py` (`stop()`, animasi baru menggantikan yang lama, mulut selalu berakhir 0.0). Mulut memakai parameter standar `MouthOpen` (`config/vtube_model_config.json`).
 
+**Panel avatar PNG (v4.7):** sprite milik Teacher di `assets/avatar/` (`<ekspresi>_closed.png`/`_open.png`; ekspresi = 9 nilai `Expression`; `icon-arona.jpg`/`icon-user.jpg` di folder yang sama adalah ikon chat, bukan sprite). `resolve_expression()` (di `avatar/expression.py`, murni): halo non-netral di balasan → emosi sesaat → energi ≤ 20 (`AVATAR_ENERGY_SLEEPY_MAX`) = sleepy → mood (sleepy/lonely→worried/curious,focused→thinking) → neutral. Saat menunggu balasan panel memakai `thinking`. Panel tidak bergantung pada status VTube Studio.
+
 ---
 
 ## 7. Tes
@@ -147,6 +151,7 @@ Jalankan dari root proyek: `python3 <nama>.py` (GUI: `QT_QPA_PLATFORM=offscreen`
 
 | Tes | Total (sandbox) | Gagal |
 |---|---|---|
+| `test_v4_7_avatar_panel.py` | 127 | 0 |
 | `test_v4_6_qol_docs_sync.py` | 141 | 0 |
 | `test_v4_5_voice_streaming_live2d.py` | 86 | 0 |
 | `test_v4_4_workspace_inspection.py` | 140 | 0 |
@@ -174,7 +179,8 @@ Catatan: `test_v4_0_streaming_presence.py` pada salinan DB mentah dari zip bisa 
 
 ## 8. Belum selesai / terbuka
 
-- **v4.6 uji manual `main_gui.py` (spec §10 A–B): NOT YET VERIFIED** sampai Teacher melapor. v4.0–v4.5 sudah dilaporkan aman oleh Teacher untuk skenario manual masing-masing.
+- **v4.7 uji manual `main_gui.py` (spec §10 A–C): NOT YET VERIFIED** sampai Teacher melapor. v4.0–v4.6 sudah dilaporkan aman oleh Teacher untuk skenario manual masing-masing (v4.6 dilaporkan Teacher berjalan; pencatatan resmi tetap atas laporan Teacher).
+- Aset PNG avatar belum dibuat Teacher (tahap 1: neutral, happy, embarrassed, sad × closed/open). Panel tersembunyi sampai ada PNG valid. Kedip panel hanya efek "squash" ringan (belum ada sprite mata tertutup). `angry` hanya bisa dipicu dari halo merah; thinking/sleepy/worried dari state yang ada.
 - v4.4 skenario C (workspace tambahan lewat `ARONA_ALLOWED_WORKSPACES`) belum dicoba Teacher (opsional).
 - Tidak ada tombol "Hapus semua memory" di Memory GUI (halaman read-only); keputusan menambahkannya belum diambil. `Companion.clear_memories()` sinkron dengan `session_episodes`.
 - Halusinasi model di prosa (mis. mengarang "[CATATAN INTERNAL…]") tidak bisa diblokir deterministik; hanya `[Catatan sistem` palsu yang dipotong (`cut_forged_note`).
@@ -189,7 +195,11 @@ Catatan: `test_v4_0_streaming_presence.py` pada salinan DB mentah dari zip bisa 
 Jalankan di root proyek; semua harus lolos:
 
 ```bash
-grep -n '^VERSION = "4.6.0"' config/constants.py           # v4.6
+grep -n '^VERSION = "4.7.0"' config/constants.py           # v4.7
+grep -c "def resolve_expression" avatar/expression.py       # 1 (v4.7)
+grep -c "class SpriteResolver" avatar/sprite_resolver.py    # 1 (v4.7)
+grep -c "class AvatarPanel" ui/avatar_panel.py              # 1 (v4.7)
+grep -c "ARONA_AVATAR_PANEL_ENABLED" config/settings.py     # >= 1 (v4.7)
 grep -c "_read_file_range" automation/executor.py           # >= 2
 grep -c "parse_line_range" automation/policy.py             # >= 1
 grep -c "start_line" prompts/automation_rules.txt           # >= 1
@@ -198,6 +208,7 @@ grep -c "class VoiceStreamWorker" ui/voice_worker.py        # 1 (v4.5)
 grep -c "cut_forged_note" automation/parser.py              # >= 1 (v4.4.1)
 grep -c "session_episodes" database/memory_manager.py       # >= 1 (v4.1)
 test -f test_v4_6_qol_docs_sync.py && echo "tes v4.6 ada"
+test -f test_v4_7_avatar_panel.py && echo "tes v4.7 ada"
 ```
 
 Bila ada yang gagal, file terkait belum disalin: rekonstruksi dari zip asli + `/mnt/user-data/outputs/v4_*`.

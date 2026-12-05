@@ -560,7 +560,10 @@ class Companion:
                     while len(issued) > self._MAX_ISSUED_ACTIONS:
                         issued.pop(next(iter(issued)))
                 else:
-                    notice = f"Aksi itu di luar daftar aman Arona, jadi tidak dijalankan. ({validation.reason})"
+                    notice = (
+                        "Diblokir oleh kebijakan keamanan: aksi itu di luar daftar aman Arona dan TIDAK dijalankan "
+                        f"(tidak ada yang dibuka atau dibaca). ({validation.reason})"
+                    )
 
         if not clean.strip():
             clean = self._ACTION_ONLY_REPLY if proposal is not None else self._ACTION_REFUSED_REPLY

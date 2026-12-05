@@ -353,7 +353,8 @@ with tempfile.TemporaryDirectory() as tmp:
     env = {k: v for k, v in os.environ.items() if k != "CONVERSATION_HISTORY_MAX_MESSAGES"}
     code = "import dotenv; dotenv.load_dotenv=lambda *a, **k: False; import config.constants as K, config.settings as S; print(K.VERSION, S.CONVERSATION_HISTORY_MAX_MESSAGES)"
     chk = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
-    check("T10 VERSION == '4.6.0' dan CONVERSATION_HISTORY_MAX_MESSAGES is None", K.VERSION == "4.6.0" and chk.stdout.split() == ["4.6.0", "None"])
+    _vt = lambda v: tuple(int(x) for x in v.split("."))
+    check("T10 VERSION >= '4.6.0' (v4.7+ boleh menaikkan) dan CONVERSATION_HISTORY_MAX_MESSAGES is None", _vt(K.VERSION) >= (4, 6, 0) and len(chk.stdout.split()) == 2 and _vt(chk.stdout.split()[0]) >= (4, 6, 0) and chk.stdout.split()[1] == "None")
     check("T10 konstanta v4.4 tak berubah: MAX_CHARS=2400, MAX_BYTES=65536; scan cap >= MAX_BYTES", K.AUTOMATION_READ_FILE_MAX_CHARS == 2400 and K.AUTOMATION_READ_FILE_MAX_BYTES == 65536 and K.AUTOMATION_READ_SCAN_MAX_BYTES >= 65536)
     check("T10 database/memory.db asli: hash tidak berubah selama tes ini", sha(REAL_DB) == REAL_HASH_BEFORE)
     check("T10 tes tidak menyentuh config/vtube_token.json", sha(ROOT / "config" / "vtube_token.json") == TOKEN_BEFORE)
