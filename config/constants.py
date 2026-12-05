@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.7.0"
+VERSION = "4.8.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -176,6 +176,9 @@ AVATAR_IDLE_BOB_PIXELS = 4           # amplitudo naik-turun (+-px)
 AVATAR_BLINK_MIN_SECONDS = 3.0
 AVATAR_BLINK_MAX_SECONDS = 6.0
 AVATAR_BLINK_DURATION_SECONDS = 0.15
+AVATAR_WINDOW_WIDTH = 300            # v4.8 — window avatar terpisah (px)
+AVATAR_WINDOW_HEIGHT = 440
+AVATAR_WINDOW_MARGIN = 24            # jarak awal dari pojok kanan-bawah layar
 AVATAR_ENERGY_SLEEPY_MAX = 20        # energi <= ini -> ekspresi sleepy (sama dgn aturan mood v0.6)
 
 VISION_MODEL_NAME = "gemini-3.6-flash"

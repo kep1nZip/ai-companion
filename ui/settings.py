@@ -213,7 +213,7 @@ class SettingsPage(QWidget):
         self._vtube_token_value = self._add_readonly_row(layout, "VTube Studio Token")
 
         # v4.7: panel avatar PNG bawaan aplikasi (di samping Chat). Berlaku langsung.
-        self._avatar_panel_checkbox = QCheckBox("Show built-in avatar panel (PNG sprites in assets/avatar/)")
+        self._avatar_panel_checkbox = QCheckBox("Show Arona avatar window (PNG sprites in assets/avatar/)")
         self._avatar_panel_checkbox.toggled.connect(self._on_avatar_panel_checkbox)
         layout.addWidget(self._avatar_panel_checkbox)
 

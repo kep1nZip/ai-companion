@@ -43,7 +43,7 @@ from speech.voice_manager import VoiceManager, VoiceState
 from avatar.avatar_manager import AvatarManager  # <-- Tambahan Import Avatar
 from avatar.vtube import VTubeStudioClient  # <-- Tambahan Import Avatar
 from avatar.expression import HaloMapper, Expression, resolve_expression  # <-- Tambahan Import Avatar (v4.7: resolve_expression)
-from ui.avatar_panel import AvatarPanel  # <-- v4.7
+from ui.avatar_window import AvatarWindow  # <-- v4.8 (membungkus AvatarPanel v4.7)
 from avatar.parameter_mapper import ParameterMapper  # <-- Tambahan Import Avatar
 from config.constants import (
     APP_NAME, VERSION, MODEL_NAME, TTS_MODEL_NAME, TTS_VOICE_NAME, STT_MODEL_SIZE,
@@ -314,18 +314,13 @@ class MainWindow(QMainWindow):
         # v4.7: panel avatar PNG di kolom kanan, di samping ChatArea. Menyembunyikan
         # diri (kolom runtuh) bila dimatikan / belum ada PNG valid di assets/avatar/.
         avatar_dir = Path(__file__).resolve().parent.parent / AVATAR_ASSETS_DIR
-        page = QWidget()
-        # Panel dibuat SEBAGAI ANAK halaman ini: setVisible(True) tak pernah memunculkan
-        # jendela top-level sementara sebelum masuk layout.
-        self._avatar_panel = AvatarPanel(avatar_dir, enabled=AVATAR_PANEL_ENABLED, parent=page)
+        # v4.8: avatar dipindah ke WINDOW TERPISAH (frameless, transparan, selalu di atas);
+        # kolom kanan di halaman Chat dihapus -> ChatArea selalu selebar penuh.
+        self._avatar_window = AvatarWindow(avatar_dir, enabled=AVATAR_PANEL_ENABLED)
+        self._avatar_panel = self._avatar_window.panel
         self._avatar_worker.mouth_changed.connect(self._avatar_panel.set_mouth_value)
-
-        page_layout = QHBoxLayout(page)
-        page_layout.setContentsMargins(0, 0, 0, 0)
-        page_layout.setSpacing(0)
-        page_layout.addWidget(content, stretch=1)
-        page_layout.addWidget(self._avatar_panel)
-        return page
+        self._avatar_window.hide_requested.connect(self._on_avatar_window_hide_requested)
+        return content
 
     # ---------- Avatar Panel PNG (v4.7) ----------
 
@@ -347,6 +342,10 @@ class MainWindow(QMainWindow):
             self._avatar_panel.set_expression(expression)
         except Exception as e:  # noqa: BLE001
             logger.debug("Pembaruan ekspresi panel avatar dilewati: {}", e)
+
+    def _on_avatar_window_hide_requested(self) -> None:
+        """Menu klik-kanan di window avatar -> sama dengan mematikan toggle di Settings."""
+        self._settings_page._avatar_panel_checkbox.setChecked(False)
 
     def _avatar_panel_thinking(self) -> None:
         self._avatar_panel.set_expression(Expression.THINKING)
@@ -728,6 +727,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._avatar_window.set_host_visible(True)  # v4.8: window avatar baru boleh tampil setelah jendela utama
         if not self._title_bar_styled:
             self._title_bar_styled = True
             self._apply_windows_title_bar()
@@ -808,7 +808,7 @@ class MainWindow(QMainWindow):
             self._companion.finalize_session()
         except Exception as e:  # noqa: BLE001 — penutupan tidak boleh gagal karena ini
             logger.warning("Finalisasi sesi saat menutup gagal: {}", e)
-        self._avatar_panel.shutdown()  # v4.7: hentikan timer idle panel
+        self._avatar_window.shutdown()  # v4.8: hentikan timer idle panel & tutup window avatar
         self._avatar_worker.stop_avatar()  # <-- Menghentikan worker avatar sebelum keluar
         # v1.5.2 spec §34/§48: scheduler Auto Vision (kalau sedang jalan)
         # TIDAK BOLEH bertahan setelah aplikasi ditutup — shutdown() men-stop

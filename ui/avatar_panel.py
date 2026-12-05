@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Optional, Union
 
-from PySide6.QtCore import QRect, Qt, QTimer
+from PySide6.QtCore import QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -32,6 +32,10 @@ class AvatarPanel(QWidget):
     pemetaan emosi -> ekspresi ada di avatar.expression. Panel menyembunyikan
     diri bila dimatikan atau tidak ada PNG valid, dan menghentikan timer idle
     saat tersembunyi/ditutup."""
+
+    # v4.8: dipancarkan saat panel berganti aktif/tak-aktif (ada sprite valid & menyala)
+    # supaya wadahnya (AvatarWindow) ikut tampil/sembunyi.
+    active_changed = Signal(bool)
 
     def __init__(self, assets_dir: Union[str, Path], enabled: bool = True, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -176,7 +180,8 @@ class AvatarPanel(QWidget):
     def _set_active(self, active: bool) -> None:
         if active != self._active:
             self._active = active
-            self.setVisible(active)   # False -> kolom kanan runtuh, ChatArea memakai lebar penuh
+            self.setVisible(active)   # False -> panel (dan window pembungkusnya) tersembunyi
+            self.active_changed.emit(active)
         if active:
             if not self._timer.isActive() and not self._shut_down:
                 self._timer.start()

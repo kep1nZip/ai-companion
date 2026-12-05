@@ -2,7 +2,7 @@
 
 > A modular desktop AI Companion powered by Google Gemini or a local LM Studio model, featuring streaming chat, memory, emotions, voice, vision, safe desktop automation, and Live2D avatar integration.
 >
-> **Current version: v4.7.0**
+> **Current version: v4.8.0**
 
 ![Python](https://img.shields.io/badge/Python-3.13-blue)
 ![Gemini](https://img.shields.io/badge/Google-Gemini%202.5-orange)
@@ -25,7 +25,7 @@ Unlike a traditional chatbot, Arona is designed as a long-term AI companion capa
 - 🎙️ Voice interaction
 - 👀 Vision understanding
 - 🎭 Live2D / VTube Studio integration
-- 🖼️ Built-in 2D PNG avatar panel (v4.7, optional; hides itself when no sprites exist)
+- 🖼️ Built-in 2D PNG avatar in its own floating window (v4.7 panel → v4.8 separate window: frameless, transparent, always on top, draggable; hides itself when no sprites exist)
 - ⚡ Real-time streaming replies (text and voice)
 - 🧭 Safe, confirmation-gated desktop actions (open app/URL/folder, read-only file inspection)
 
@@ -125,7 +125,7 @@ Behavior dynamically affects responses through **Ephemeral Context Injection**.
 - Halo System
 - Facial Expressions (once per finished reply, de-duplicated, silent fallback when a hotkey is missing or VTube Studio is offline)
 - Idle Animation
-- **Built-in PNG avatar panel (v4.7)** — a collapsible panel next to the chat that shows your own transparent PNG sprites from `assets/avatar/` (`<expression>_closed.png` / `<expression>_open.png`; expressions: neutral, happy, sad, angry, embarrassed, excited, thinking, sleepy, worried). Missing/corrupt sprites fall back to `neutral_*`; with no valid sprite the panel stays hidden. The mouth follows the lip-sync amplitude; the Settings toggle (`ARONA_AVATAR_PANEL_ENABLED`) applies immediately. Works alongside VTube Studio (unchanged).
+- **Built-in PNG avatar (v4.7, separate window since v4.8)** — a frameless, transparent, always-on-top window (drag with the left button, right-click to hide) that shows your own transparent PNG sprites from `assets/avatar/` (`<expression>_closed.png` / `<expression>_open.png`; expressions: neutral, happy, sad, angry, embarrassed, excited, thinking, sleepy, worried). Missing/corrupt sprites fall back to `neutral_*`; with no valid sprite the panel stays hidden. The mouth follows the lip-sync amplitude; the Settings toggle (`ARONA_AVATAR_PANEL_ENABLED`) applies immediately. Works alongside VTube Studio (unchanged).
 
 ---
 
@@ -222,6 +222,7 @@ Each module is isolated and independently testable.
 - v4.3 action feedback · v4.4 read-only workspace inspection · v4.5 voice streaming & Live2D sync
 - v4.6 `read_file` line ranges + documentation sync
 - v4.7 built-in 2D PNG avatar panel (`assets/avatar/<expression>_closed.png` / `_open.png`) + expression alignment
+- v4.8 the avatar moves to a separate always-on-top window (`ui/avatar_window.py`)
 
 ---
 
@@ -308,7 +309,7 @@ AI_PROVIDER=gemini            # or: local (LM Studio)
 ARONA_SPEECH_ENABLED=true
 ARONA_AUTOMATION_ENABLED=true
 ARONA_CROSS_SESSION_ENABLED=true
-ARONA_AVATAR_PANEL_ENABLED=true   # built-in PNG avatar panel (v4.7); hides itself if assets/avatar/ has no valid sprites
+ARONA_AVATAR_PANEL_ENABLED=true   # built-in PNG avatar window (v4.7/v4.8); hidden automatically if assets/avatar/ has no valid sprites
 # Optional: ARONA_ALLOWED_APPS, ARONA_ALLOWED_WORKSPACES, ARONA_INITIATIVE_ENABLED
 # Local provider: LOCAL_PROVIDER_BASE_URL, LOCAL_PROVIDER_MODEL_NAME, LOCAL_PROVIDER_TIMEOUT, LOCAL_PROVIDER_MAX_TOKENS
 ```
@@ -323,7 +324,7 @@ python main.py       # command-line chat
 Run an offline test (example)
 
 ```bash
-python test_v4_7_avatar_panel.py
+python test_v4_8_avatar_window.py
 ```
 
 See `ARONA_HANDOFF_CONTEXT.md` for the full list of test suites and `.env` settings.

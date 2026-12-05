@@ -298,7 +298,7 @@ with tempfile.TemporaryDirectory() as tmp:
     NO_SP = TMP / "win_none"; NO_SP.mkdir()
 
     def dispose(w):
-        w._autonomous_timer.stop(); w._avatar_panel.shutdown(); w.hide(); app.processEvents()
+        w._autonomous_timer.stop(); w._avatar_window.shutdown(); w.hide(); app.processEvents()
 
     def build_window(assets_dir, panel_enabled=True, comp_reply="Halo"):
         comp = Companion.__new__(Companion)
@@ -333,14 +333,14 @@ with tempfile.TemporaryDirectory() as tmp:
         panel_w = win._avatar_panel
         ca = win._chat_area
         check("T08 [GUI] aset valid: panel avatar tampil di kolom KANAN di samping ChatArea (x panel > x ChatArea)", panel_w.active and panel_w.isVisible() and panel_w.mapToGlobal(panel_w.rect().topLeft()).x() > ca.mapToGlobal(ca.rect().topLeft()).x())
-        check("T08 [GUI] panel dan ChatArea bersaudara dalam SATU baris (HBox) di halaman Chat", panel_w.parentWidget() is not None and panel_w.parentWidget() is win._chat_page and ca.isVisible())
+        check("T08 [GUI] (v4.8) avatar hidup di WINDOW TERPISAH (top-level), bukan di halaman Chat; ChatArea tetap tampil", panel_w.window() is win._avatar_window and win._avatar_window.parentWidget() is None and win._avatar_window is not win and ca.isVisible())
         w_with = ca.width()
         # toggle Settings
         cb = win._settings_page._avatar_panel_checkbox
         check("T08 [GUI] Settings: checkbox panel avatar ada & tercentang (default NYALA)", cb.isChecked())
         cb.setChecked(False); app.processEvents()
         w_off = ca.width()
-        check("T08 [GUI] toggle OFF di Settings: panel tersembunyi, timer berhenti, ChatArea melebar (kolom runtuh)", panel_w.isHidden() and not panel_w.idle_timer_active and w_off > w_with)
+        check("T08 [GUI] toggle OFF di Settings: panel & window avatar tersembunyi, timer berhenti, lebar ChatArea tak berubah (v4.8: tak ada kolom tertanam)", panel_w.isHidden() and not win._avatar_window.isVisible() and not panel_w.idle_timer_active and w_off == w_with)
         check("T08 [GUI] toggle OFF disimpan ke .env lewat SettingsService (ARONA_AVATAR_PANEL_ENABLED=false), bukan menulis berkas asli di tes ini", any(c.args == ("ARONA_AVATAR_PANEL_ENABLED", "false") for c in env_write.call_args_list))
         cb.setChecked(True); app.processEvents()
         check("T08 [GUI] toggle ON kembali: panel muncul lagi & timer jalan; .env diberi 'true'", panel_w.active and not panel_w.isHidden() and panel_w.idle_timer_active and any(c.args == ("ARONA_AVATAR_PANEL_ENABLED", "true") for c in env_write.call_args_list))
@@ -392,7 +392,7 @@ with tempfile.TemporaryDirectory() as tmp:
         panel_w.set_mouth_value(0.9); win._on_speak_finished()
         check("T07 [GUI] suara selesai (SpeakWorker): mulut panel tertutup", not panel_w.mouth_open)
         check("T08 [GUI] _perform_cleanup menghentikan timer panel (shutdown dipanggil sebelum stop_avatar)",
-              "_avatar_panel.shutdown()" in src(W.MainWindow._perform_cleanup) and src(W.MainWindow._perform_cleanup).index("_avatar_panel.shutdown()") < src(W.MainWindow._perform_cleanup).index("stop_avatar()"))
+              "_avatar_window.shutdown()" in src(W.MainWindow._perform_cleanup) and src(W.MainWindow._perform_cleanup).index("_avatar_window.shutdown()") < src(W.MainWindow._perform_cleanup).index("stop_avatar()"))
         panel_w.shutdown()
         check("T08 [GUI] setelah shutdown timer panel berhenti", not panel_w.idle_timer_active)
 
@@ -466,7 +466,9 @@ with tempfile.TemporaryDirectory() as tmp:
     env = {k: v for k, v in os.environ.items() if k not in ("CONVERSATION_HISTORY_MAX_MESSAGES", "ARONA_AVATAR_PANEL_ENABLED")}
     code = "import dotenv; dotenv.load_dotenv=lambda *a, **k: False; import config.constants as K, config.settings as S; print(K.VERSION, S.CONVERSATION_HISTORY_MAX_MESSAGES, S.AVATAR_PANEL_ENABLED)"
     chk = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
-    check("T11 VERSION == '4.7.0', CONVERSATION_HISTORY_MAX_MESSAGES is None, AVATAR_PANEL_ENABLED default True (proses bersih tanpa .env mesin)", K.VERSION == "4.7.0" and chk.stdout.split() == ["4.7.0", "None", "True"])
+    _vt = lambda v: tuple(int(x) for x in v.split("."))
+    _o = chk.stdout.split()
+    check("T11 VERSION >= '4.7.0' (v4.8+ boleh menaikkan), CONVERSATION_HISTORY_MAX_MESSAGES is None, AVATAR_PANEL_ENABLED default True (proses bersih tanpa .env mesin)", _vt(K.VERSION) >= (4, 7, 0) and len(_o) == 3 and _vt(_o[0]) >= (4, 7, 0) and _o[1:] == ["None", "True"])
     for val, want in (("false", "False"), ("0", "False"), ("off", "False"), ("TRUE", "True"), ("ya", "True")):
         e2 = dict(env, ARONA_AVATAR_PANEL_ENABLED=val)
         r2 = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=e2, capture_output=True, text=True)
