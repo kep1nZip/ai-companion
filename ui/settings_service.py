@@ -233,6 +233,20 @@ class SettingsService:
         self._avatar_panel_enabled = bool(enabled)  # sesi berjalan tetap benar walau tulis .env gagal
         self._write_env_key("ARONA_AVATAR_PANEL_ENABLED", "true" if enabled else "false")
 
+    def save_avatar_window_geometry(self, x: int, y: int, scale: float) -> None:
+        """v4.9 — Simpan posisi (x, y) & skala window avatar ke .env yang sama
+        (dipanggil debounced oleh AvatarWindow). Nilai tak valid ditolak sebelum
+        menyentuh file."""
+        try:
+            ix, iy, fs = int(x), int(y), float(scale)
+        except (TypeError, ValueError) as e:
+            raise SettingsSaveError("Invalid avatar window geometry.") from e
+        if fs != fs or fs in (float("inf"), float("-inf")):
+            raise SettingsSaveError("Invalid avatar window geometry.")
+        self._write_env_key("ARONA_AVATAR_WINDOW_X", str(ix))
+        self._write_env_key("ARONA_AVATAR_WINDOW_Y", str(iy))
+        self._write_env_key("ARONA_AVATAR_WINDOW_SCALE", f"{fs:.2f}")
+
     # ---------- Shared .env write helper ----------
     def _write_env_key(self, key: str, value: str) -> None:
         # BUGFIX (temuan Teacher): SEBELUMNYA pakai find_dotenv(usecwd=True)

@@ -79,6 +79,34 @@ INITIATIVE_ENABLED = os.getenv("ARONA_INITIATIVE_ENABLED", "true").strip().lower
 # "0/false/no/off" = mati.
 AVATAR_PANEL_ENABLED = os.getenv("ARONA_AVATAR_PANEL_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 
+# v4.9 — Posisi (x, y) & skala window avatar terakhir (ditulis ke .env oleh
+# SettingsService.save_avatar_window_geometry; debounced). Nilai kosong / bukan
+# angka -> None / 1.0 (window memakai penempatan default kanan-bawah, skala 100%).
+# Penjepitan ke layar aktif & batas skala dilakukan di ui/avatar_window.py.
+def _optional_int(raw):
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    return int(value)
+
+
+def _float_or_default(raw, default):
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    if value != value or value in (float("inf"), float("-inf")):
+        return default
+    return value
+
+
+AVATAR_WINDOW_X = _optional_int(os.getenv("ARONA_AVATAR_WINDOW_X"))
+AVATAR_WINDOW_Y = _optional_int(os.getenv("ARONA_AVATAR_WINDOW_Y"))
+AVATAR_WINDOW_SCALE = _float_or_default(os.getenv("ARONA_AVATAR_WINDOW_SCALE"), 1.0)
+
 # v4.1 — Cross-Session Continuity (episode memory) menyala/mati. Default:
 # nyala. "0/false/no/off" = mati: tidak ada episode yang dicatat maupun
 # disuntik ke konteks (tabel session_episodes tetap ada tapi tidak disentuh).

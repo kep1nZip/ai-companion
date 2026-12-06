@@ -2,7 +2,7 @@
 
 > A modular desktop AI Companion powered by Google Gemini or a local LM Studio model, featuring streaming chat, memory, emotions, voice, vision, safe desktop automation, and Live2D avatar integration.
 >
-> **Current version: v4.8.0**
+> **Current version: v4.9.0**
 
 ![Python](https://img.shields.io/badge/Python-3.13-blue)
 ![Gemini](https://img.shields.io/badge/Google-Gemini%202.5-orange)
@@ -25,7 +25,7 @@ Unlike a traditional chatbot, Arona is designed as a long-term AI companion capa
 - 🎙️ Voice interaction
 - 👀 Vision understanding
 - 🎭 Live2D / VTube Studio integration
-- 🖼️ Built-in 2D PNG avatar in its own floating window (v4.7 panel → v4.8 separate window: frameless, transparent, always on top, draggable; hides itself when no sprites exist)
+- 🖼️ Built-in 2D PNG avatar in its own floating window (v4.7 panel → v4.8 separate window: frameless, transparent, always on top, draggable; v4.9 resizable with a locked aspect ratio and remembers its position and size; hides itself when no sprites exist)
 - ⚡ Real-time streaming replies (text and voice)
 - 🧭 Safe, confirmation-gated desktop actions (open app/URL/folder, read-only file inspection)
 
@@ -126,6 +126,7 @@ Behavior dynamically affects responses through **Ephemeral Context Injection**.
 - Facial Expressions (once per finished reply, de-duplicated, silent fallback when a hotkey is missing or VTube Studio is offline)
 - Idle Animation
 - **Built-in PNG avatar (v4.7, separate window since v4.8)** — a frameless, transparent, always-on-top window (drag with the left button, right-click to hide) that shows your own transparent PNG sprites from `assets/avatar/` (`<expression>_closed.png` / `<expression>_open.png`; expressions: neutral, happy, sad, angry, embarrassed, excited, thinking, sleepy, worried). Missing/corrupt sprites fall back to `neutral_*`; with no valid sprite the panel stays hidden. The mouth follows the lip-sync amplitude; the Settings toggle (`ARONA_AVATAR_PANEL_ENABLED`) applies immediately. Works alongside VTube Studio (unchanged).
+  **Resize & remember (v4.9):** scroll the mouse wheel over Arona, drag the bottom-right corner (a subtle grip appears only while the mouse hovers over her), or right-click for `Kecil (75%)` / `Normal (100%)` / `Besar (135%)` / `Reset posisi & ukuran`. The `300:440` aspect ratio is always locked (scale 0.50–2.00, i.e. 150×220 up to 600×880). The last position and scale are saved to `.env` (`ARONA_AVATAR_WINDOW_X`, `ARONA_AVATAR_WINDOW_Y`, `ARONA_AVATAR_WINDOW_SCALE`) a moment after you stop dragging/resizing and when the app closes; on the next start the saved position is clamped onto the monitors that are currently connected, so Arona never ends up off-screen.
 
 ---
 
@@ -223,6 +224,7 @@ Each module is isolated and independently testable.
 - v4.6 `read_file` line ranges + documentation sync
 - v4.7 built-in 2D PNG avatar panel (`assets/avatar/<expression>_closed.png` / `_open.png`) + expression alignment
 - v4.8 the avatar moves to a separate always-on-top window (`ui/avatar_window.py`)
+- v4.9 resizable (wheel / corner grip / right-click presets, aspect locked) and persistent (position + scale in `.env`, screen-safe) avatar window
 
 ---
 
@@ -310,6 +312,7 @@ ARONA_SPEECH_ENABLED=true
 ARONA_AUTOMATION_ENABLED=true
 ARONA_CROSS_SESSION_ENABLED=true
 ARONA_AVATAR_PANEL_ENABLED=true   # built-in PNG avatar window (v4.7/v4.8); hidden automatically if assets/avatar/ has no valid sprites
+# v4.9 (written automatically; delete these three lines to reset): ARONA_AVATAR_WINDOW_X, ARONA_AVATAR_WINDOW_Y, ARONA_AVATAR_WINDOW_SCALE
 # Optional: ARONA_ALLOWED_APPS, ARONA_ALLOWED_WORKSPACES, ARONA_INITIATIVE_ENABLED
 # Local provider: LOCAL_PROVIDER_BASE_URL, LOCAL_PROVIDER_MODEL_NAME, LOCAL_PROVIDER_TIMEOUT, LOCAL_PROVIDER_MAX_TOKENS
 ```
@@ -324,7 +327,7 @@ python main.py       # command-line chat
 Run an offline test (example)
 
 ```bash
-python test_v4_8_avatar_window.py
+python test_v4_9_avatar_window_resize_persist.py
 ```
 
 See `ARONA_HANDOFF_CONTEXT.md` for the full list of test suites and `.env` settings.

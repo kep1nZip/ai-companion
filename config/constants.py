@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.8.0"
+VERSION = "4.9.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -179,6 +179,14 @@ AVATAR_BLINK_DURATION_SECONDS = 0.15
 AVATAR_WINDOW_WIDTH = 300            # v4.8 — window avatar terpisah (px)
 AVATAR_WINDOW_HEIGHT = 440
 AVATAR_WINDOW_MARGIN = 24            # jarak awal dari pojok kanan-bawah layar
+# v4.9 — window avatar bisa diubah ukuran (rasio 300:440 terkunci) & posisi/skalanya diingat.
+AVATAR_WINDOW_MIN_SCALE = 0.50       # 150x220
+AVATAR_WINDOW_MAX_SCALE = 2.00       # 600x880
+AVATAR_WINDOW_SCALE_STEP = 0.10      # per 1 klik roda mouse (120 satuan delta)
+AVATAR_RESIZE_GRIP_SIZE = 18         # sisi persegi pojok kanan-bawah (px) untuk tarik-ubah-ukuran
+AVATAR_PERSIST_DEBOUNCE_MS = 350     # jeda sebelum posisi/skala ditulis ke .env
+AVATAR_MIN_VISIBLE_PX = 60           # minimal bagian window yang harus terlihat di sebuah layar
+AVATAR_SIZE_PRESETS = (("Kecil (75%)", 0.75), ("Normal (100%)", 1.0), ("Besar (135%)", 1.35))
 AVATAR_ENERGY_SLEEPY_MAX = 20        # energi <= ini -> ekspresi sleepy (sama dgn aturan mood v0.6)
 
 VISION_MODEL_NAME = "gemini-3.6-flash"

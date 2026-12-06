@@ -166,9 +166,10 @@ with tempfile.TemporaryDirectory() as tmp:
     sig = []; pw.hide_requested.connect(lambda: sig.append(1))
     class FakeMenu:
         choose = True
-        def __init__(self, parent=None): self._act = object()
-        def addAction(self, text): self.text = text; return self._act
-        def exec(self, pos): return self._act if FakeMenu.choose else None
+        def __init__(self, parent=None): self._acts = []
+        def addAction(self, text): a = (text, object()); self._acts.append(a); return a[1]
+        def addSeparator(self): return None
+        def exec(self, pos): return next((o for t, o in self._acts if t.startswith("Sembunyikan")), None) if FakeMenu.choose else None
     class Ev:
         def globalPos(self): return QPoint(0, 0)
     with mock.patch.object(AWmod, "QMenu", FakeMenu):
@@ -264,7 +265,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # ================= T08 invarian =================
     vsrc = (ROOT / "ui" / "avatar_window.py").read_text(encoding="utf-8")
     check("T08 ui/avatar_window.py hanya jendela: tanpa LLM/DB/thread/jaringan/pemilihan sprite", not re.search(r"\.generate\(|sqlite|CREATE TABLE|QThread|threading|requests|socket|neutral_|resolve_expression|Emotion\b", vsrc))
-    check("T08 VERSION == '4.8.0' & CONVERSATION_HISTORY_MAX_MESSAGES None (proses bersih)", K.VERSION == "4.8.0" and __import__("subprocess").run([sys.executable, "-c", "import dotenv; dotenv.load_dotenv=lambda *a, **k: False; import config.settings as S; print(S.CONVERSATION_HISTORY_MAX_MESSAGES)"], cwd=ROOT, env={k: v for k, v in os.environ.items() if k != "CONVERSATION_HISTORY_MAX_MESSAGES"}, capture_output=True, text=True).stdout.strip() == "None")
+    check("T08 VERSION == '4.8.0' & CONVERSATION_HISTORY_MAX_MESSAGES None (proses bersih)", tuple(int(p) for p in K.VERSION.split(".")) >= (4, 8, 0) and __import__("subprocess").run([sys.executable, "-c", "import dotenv; dotenv.load_dotenv=lambda *a, **k: False; import config.settings as S; print(S.CONVERSATION_HISTORY_MAX_MESSAGES)"], cwd=ROOT, env={k: v for k, v in os.environ.items() if k != "CONVERSATION_HISTORY_MAX_MESSAGES"}, capture_output=True, text=True).stdout.strip() == "None")
     check("T08 database/memory.db asli, vtube_token.json & .env Teacher tak berubah selama tes ini", sha(REAL_DB) == DB0 and sha(TOKEN) == TOK0 and sha(REAL_ENV) == ENV0)
     from automation import ALL_ACTION_TYPES
     check("T08 tidak ada jenis aksi baru (tetap 8) & avatar/ tetap murni tanpa PySide6", len(ALL_ACTION_TYPES) == 8 and not any(re.search(r"^\s*(from|import)\s+(PySide6|ui)\b", (ROOT / "avatar" / f).read_text(encoding="utf-8"), re.M) for f in os.listdir(ROOT / "avatar") if f.endswith(".py")))

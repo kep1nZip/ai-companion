@@ -52,6 +52,7 @@ from config.constants import (
     AVATAR_ASSETS_DIR, AVATAR_ENERGY_SLEEPY_MAX,  # <-- v4.7
 )
 from config.settings import GEMINI_API_KEY, SPEECH_ENABLED, INITIATIVE_ENABLED, AVATAR_PANEL_ENABLED
+from config.settings import AVATAR_WINDOW_X, AVATAR_WINDOW_Y, AVATAR_WINDOW_SCALE  # <-- v4.9
 from config.logger import logger
 from developer.performance_debug import PerformanceTracker
 from developer.developer import DeveloperService
@@ -316,7 +317,15 @@ class MainWindow(QMainWindow):
         avatar_dir = Path(__file__).resolve().parent.parent / AVATAR_ASSETS_DIR
         # v4.8: avatar dipindah ke WINDOW TERPISAH (frameless, transparan, selalu di atas);
         # kolom kanan di halaman Chat dihapus -> ChatArea selalu selebar penuh.
-        self._avatar_window = AvatarWindow(avatar_dir, enabled=AVATAR_PANEL_ENABLED)
+        # v4.9: ukuran/posisi terakhir dipulihkan dari .env; perubahan disimpan debounced
+        # lewat SettingsService (dibuat setelah halaman ini -> dirujuk saat dipanggil).
+        self._avatar_window = AvatarWindow(
+            avatar_dir,
+            enabled=AVATAR_PANEL_ENABLED,
+            initial_pos=(AVATAR_WINDOW_X, AVATAR_WINDOW_Y),
+            initial_scale=AVATAR_WINDOW_SCALE,
+            persist=lambda x, y, s: self._settings_service.save_avatar_window_geometry(x, y, s),
+        )
         self._avatar_panel = self._avatar_window.panel
         self._avatar_worker.mouth_changed.connect(self._avatar_panel.set_mouth_value)
         self._avatar_window.hide_requested.connect(self._on_avatar_window_hide_requested)
