@@ -417,6 +417,23 @@ class MemoryManager:
         with self._connect() as conn:
             conn.execute("DELETE FROM session_episodes")
 
+    def backup_to(self, dest: Path) -> Path:
+        """v4.10 — Salin konsisten seluruh database ke `dest` (API backup SQLite;
+        aman walau ada koneksi lain). Tidak mengubah database sumber."""
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        src = sqlite3.connect(self._db_path)
+        try:
+            dst = sqlite3.connect(dest)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        logger.info("Backup memori dibuat: {}", dest.name)
+        return dest
+
     def clear_all(self) -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM memories")

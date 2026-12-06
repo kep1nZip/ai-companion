@@ -271,6 +271,12 @@ class MemoryPage(QWidget):
         else:
             self._load_recent()
 
+    def refresh(self) -> None:
+        """v4.10 — muat ulang daftar (mis. setelah memori dihapus lewat Settings)."""
+        if self._loaded_once:
+            self._stack.setCurrentWidget(self._list_view)
+            self._handle_refresh()
+
     def _show_detail(self, memory: Memory) -> None:
         self._detail_view.show_memory(memory)
         self._stack.setCurrentWidget(self._detail_view)

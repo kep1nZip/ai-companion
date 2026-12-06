@@ -12,8 +12,14 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QFrame,
     QCheckBox,
+    QSlider,
 )
 
+from config.constants import (
+    AVATAR_SIZE_SLIDER_STEP_PERCENT,
+    AVATAR_WINDOW_MAX_SCALE,
+    AVATAR_WINDOW_MIN_SCALE,
+)
 from ui.settings_service import SettingsService, SettingsSaveError
 from config.logger import logger
 
@@ -69,6 +75,10 @@ class SettingsPage(QWidget):
     # v4.7: toggle panel avatar PNG berlaku LANGSUNG (tanpa Apply/restart); pola sama
     # dengan Signal lain: SettingsPage tidak menyentuh panel, hanya MEMINTA MainWindow.
     avatar_panel_toggled = Signal(bool)
+    # v4.10: slider ukuran avatar (skala 0.50-2.00) & tombol hapus-semua-memori hanya
+    # MEMINTA MainWindow (pola sama); SettingsPage tidak menyentuh window/Companion.
+    avatar_scale_requested = Signal(float)
+    clear_memory_requested = Signal()
 
     def __init__(self, settings_service: SettingsService):
         super().__init__()
@@ -217,6 +227,27 @@ class SettingsPage(QWidget):
         self._avatar_panel_checkbox.toggled.connect(self._on_avatar_panel_checkbox)
         layout.addWidget(self._avatar_panel_checkbox)
 
+        # v4.10: ukuran window avatar (sinkron dua arah dengan roda/pojok/menu klik-kanan).
+        size_row = QHBoxLayout()
+        self._avatar_size_label = QLabel("Avatar size: 100%")
+        size_row.addWidget(self._avatar_size_label)
+        self._avatar_size_slider = QSlider(Qt.Horizontal)
+        self._avatar_size_slider.setRange(round(AVATAR_WINDOW_MIN_SCALE * 100), round(AVATAR_WINDOW_MAX_SCALE * 100))
+        self._avatar_size_slider.setSingleStep(AVATAR_SIZE_SLIDER_STEP_PERCENT)
+        self._avatar_size_slider.setPageStep(AVATAR_SIZE_SLIDER_STEP_PERCENT * 2)
+        self._avatar_size_slider.setValue(100)
+        self._avatar_size_slider.valueChanged.connect(self._on_avatar_size_slider)
+        size_row.addWidget(self._avatar_size_slider, stretch=1)
+        layout.addLayout(size_row)
+
+        # ---------- Memory (v4.10) ----------
+        layout.addWidget(self._section_label("Memory"))
+        self._clear_memory_button = QPushButton("Delete all memories…")
+        self._clear_memory_button.setObjectName("settingsSecondaryButton")
+        self._clear_memory_button.setToolTip("Menghapus SEMUA memori jangka panjang & ringkasan sesi. Cadangan dibuat otomatis.")
+        self._clear_memory_button.clicked.connect(self.clear_memory_requested.emit)
+        layout.addWidget(self._clear_memory_button, alignment=Qt.AlignLeft)
+
         # ---------- Developer Tools (v1.7) ----------
         layout.addWidget(self._section_label("Developer Tools"))
         self._developer_button = QPushButton("Open Developer Dashboard")
@@ -285,6 +316,21 @@ class SettingsPage(QWidget):
         except Exception as e:  # noqa: BLE001 — toggle tetap berlaku di sesi ini
             logger.warning("Settings GUI: simpan toggle panel avatar gagal: {}", e)
         self.avatar_panel_toggled.emit(bool(checked))
+
+    def _on_avatar_size_slider(self, value: int) -> None:
+        self._avatar_size_label.setText(f"Avatar size: {int(value)}%")
+        self.avatar_scale_requested.emit(int(value) / 100.0)
+
+    def set_avatar_scale_display(self, scale: float) -> None:
+        """Menyelaraskan slider dengan skala window (tanpa memancarkan sinyal balik)."""
+        try:
+            pct = round(float(scale) * 100)
+        except (TypeError, ValueError):
+            return
+        self._avatar_size_slider.blockSignals(True)
+        self._avatar_size_slider.setValue(pct)
+        self._avatar_size_slider.blockSignals(False)
+        self._avatar_size_label.setText(f"Avatar size: {self._avatar_size_slider.value()}%")
 
     def _load_snapshot(self) -> None:
         snapshot = self._service.get_snapshot()

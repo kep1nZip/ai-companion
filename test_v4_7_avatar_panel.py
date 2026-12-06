@@ -299,6 +299,13 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def dispose(w):
         w._autonomous_timer.stop(); w._avatar_window.shutdown(); w.hide(); app.processEvents()
+        from PySide6.QtCore import QThread  # v4.10: tunggu worker yang masih jalan agar tak ada 'QThread: Destroyed ...' saat proses keluar
+        for _t in [v for v in list(vars(w).values()) if isinstance(v, QThread)]:
+            try:
+                if _t.isRunning():
+                    _t.quit(); _t.wait(3000)
+            except RuntimeError:
+                pass
 
     def build_window(assets_dir, panel_enabled=True, comp_reply="Halo"):
         comp = Companion.__new__(Companion)

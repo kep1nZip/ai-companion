@@ -57,6 +57,7 @@ class AvatarWindow(QWidget):
     saat dipulihkan. Drag di luar pojok = geser seperti v4.8."""
 
     hide_requested = Signal()
+    scale_changed = Signal(float)   # v4.10: skala baru (agar slider Settings ikut berubah)
 
     def __init__(
         self,
@@ -256,6 +257,7 @@ class AvatarWindow(QWidget):
             self.move(top_left.x() + (old_w - new_w) // 2, top_left.y() + (old_h - new_h))
         self._position_grip()
         self._schedule_persist()
+        self.scale_changed.emit(float(new_scale))
         return True
 
     def _schedule_persist(self) -> None:

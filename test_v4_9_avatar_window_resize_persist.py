@@ -453,7 +453,7 @@ with tempfile.TemporaryDirectory() as tmp:
         win_d._autonomous_timer.stop(); win_d._avatar_window.shutdown(); win_d.hide()
 
     # ================= T10 invarian =================
-    check("T10 VERSION == '4.9.0'", K.VERSION == "4.9.0")
+    check("T10 VERSION >= 4.9.0", tuple(int(x) for x in K.VERSION.split(".")) >= (4, 9, 0))
     check("T10 CONVERSATION_HISTORY_MAX_MESSAGES None (proses bersih)", subprocess.run([sys.executable, "-c", "import dotenv; dotenv.load_dotenv=lambda *a, **k: False; import config.settings as S; print(S.CONVERSATION_HISTORY_MAX_MESSAGES)"], cwd=ROOT, env={k: v for k, v in os.environ.items() if k != "CONVERSATION_HISTORY_MAX_MESSAGES"}, capture_output=True, text=True).stdout.strip() == "None")
     check("T10 database/memory.db asli, vtube_token.json & .env Teacher tak berubah selama tes ini", sha(REAL_DB) == DB0 and sha(TOKEN) == TOK0 and sha(REAL_ENV) == ENV0)
     av_files = [f for f in os.listdir(ROOT / "avatar") if f.endswith(".py")]
@@ -465,7 +465,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("T10 sprite_resolver/expression/avatar_panel tak diubah perilakunya (panel tetap tanpa kode resize/persist)", "persist" not in (ROOT / "ui" / "avatar_panel.py").read_text(encoding="utf-8") and "resize" not in (ROOT / "avatar" / "sprite_resolver.py").read_text(encoding="utf-8").lower())
     readme = (ROOT / "README.md").read_text(encoding="utf-8"); hand = (ROOT / "ARONA_HANDOFF_CONTEXT.md").read_text(encoding="utf-8")
     envs = ("ARONA_AVATAR_WINDOW_X", "ARONA_AVATAR_WINDOW_Y", "ARONA_AVATAR_WINDOW_SCALE")
-    check("T10 README: versi 4.9.0, fitur resize/ingat posisi, 3 env var & perintah tes v4.9", "v4.9.0" in readme and all(e in readme for e in envs) and "test_v4_9_avatar_window_resize_persist.py" in readme)
+    check("T10 README: versi 4.9.0, fitur resize/ingat posisi, 3 env var & perintah tes v4.9", "v4.9" in readme and all(e in readme for e in envs) and "test_v4_9_avatar_window_resize_persist.py" in readme)
     check("T10 HANDOFF: v4.9, 3 env var, window_geometry & tes v4.9 tercatat", "v4.9" in hand and all(e in hand for e in envs) and "window_geometry" in hand and "test_v4_9_avatar_window_resize_persist.py" in hand)
     for f in ("ui/avatar_window.py", "ui/window.py", "config/constants.py", "config/settings.py", "ui/settings_service.py", "avatar/window_geometry.py"):
         text = (ROOT / f).read_text(encoding="utf-8", newline="")

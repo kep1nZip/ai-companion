@@ -1,7 +1,7 @@
 # ARONA AI COMPANION — HANDOFF CONTEXT (untuk chat baru)
 
 > Dokumen ini + `.zip` proyek = semua yang dibutuhkan chat baru. Baca bagian 0–3 dulu; sisanya referensi.
-> Terakhir diperbarui: setelah milestone **v4.9.0** (window avatar bisa diubah ukuran & diingat posisinya; sebelumnya v4.8.0 Avatar sebagai window terpisah, v4.7.0 Built-In 2D PNG Avatar Panel & Expression Alignment, v4.6.0 Documentation Sync & Read-File Line Range QoL). Bahasa komunikasi dengan user: **Bahasa Indonesia santai**.
+> Terakhir diperbarui: setelah milestone **v4.10.0** (slider ukuran avatar di Settings + tombol Delete all memories dengan cadangan; sebelumnya v4.9.0 window avatar bisa diubah ukuran & diingat posisinya, v4.8.0 Avatar sebagai window terpisah, v4.7.0 Built-In 2D PNG Avatar Panel & Expression Alignment, v4.6.0 Documentation Sync & Read-File Line Range QoL). Bahasa komunikasi dengan user: **Bahasa Indonesia santai**.
 
 ---
 
@@ -121,6 +121,7 @@ v0.x–v2.x: fondasi (memory, voice, avatar, behavior, vision, routine, initiati
 | v4.4 (+4.4.1) | **Inspeksi workspace baca-saja**: `read_file`, `list_dir`; workspace containment (`resolve()` + `is_relative_to`), blocklist sensitif/biner, batas `AUTOMATION_READ_FILE_MAX_CHARS`=2400, `neutralize_action_markup`; v4.4.1 `cut_forged_note` membuang "[Catatan sistem" palsu buatan model |
 | v4.5 | **Voice streaming & Live2D sync**: `VoiceManager.stop_recording_and_stream`, `VoiceStreamWorker`, bubble progresif dari suara, `ActionConfirmCard` untuk permintaan via suara, TTS sekali pada teks bersih; avatar model-agnostic (dedup ekspresi, hotkey hilang/VTS offline tanpa spam log, reset mulut ke 0.0, `stop_lipsync`) |
 | v4.6 (4.6.0) | Rentang baris `read_file` (`start_line`/`end_line`) + sinkronisasi dokumentasi ini dan `README.md` |
+| v4.10 (4.10.0) | Settings: slider *Avatar size* 50–200 % (langkah 5, dua arah dengan roda/pojok/preset lewat sinyal `AvatarWindow.scale_changed`), dan tombol **Delete all memories…** → `SettingsPage.clear_memory_requested` → `MainWindow._on_clear_memory_requested`: dialog wajib ketik `HAPUS` → `MemoryAdminService.backup_and_clear()` (`ui/memory_admin_service.py`; cadangan DULU lewat `Companion.backup_memories` → `MemoryManager.backup_to` ke `database/backups/memory_backup_<stempel>.db`; bila cadangan gagal TIDAK ada yang dihapus) → `Companion.clear_memories()` (tabel `memories` + `session_episodes`) → halaman Memory `refresh()`. `MemoryService` & `ui/memory.py` TETAP read-only (dijaga tes v4.3 T06 + v4.10 T07). Tes v4.7: `dispose()` menunggu QThread (rapikan pesan penutupan). |
 | v4.9 (4.9.0) | Window avatar **bisa diubah ukuran** (rasio `300:440` terkunci, skala 0.50–2.00) lewat roda mouse, tarik pojok kanan-bawah (penanda hanya muncul saat hover), dan menu klik-kanan (`Kecil (75%)`/`Normal (100%)`/`Besar (135%)`/`Reset posisi & ukuran`); posisi + skala disimpan ke `.env` (debounced 350 ms, di-flush saat `shutdown()`) dan posisi dijepit ke layar aktif saat dimuat. Helper murni di `avatar/window_geometry.py` |
 | v4.8 | Avatar dipindah ke **window terpisah** (`ui/avatar_window.py`: frameless, transparan, selalu di atas, drag, klik-kanan sembunyikan); panel tertanam di Chat dihapus; toggle Settings tetap `ARONA_AVATAR_PANEL_ENABLED` |
 | v4.7 | Panel avatar 2D PNG bawaan: `avatar/sprite_resolver.py` (murni, fallback `<ekspresi>_<mulut>` → `neutral_<mulut>` → `neutral_closed` → `None`, tahan berkas korup/0-byte, dedup), `ui/avatar_panel.py` di kolom kanan Chat (sembunyi otomatis bila mati/tanpa PNG valid, bob + kedip ringan, mulut dari sinyal `AvatarWorker.mouth_changed`, selalu kembali tertutup saat selesai/mute/error), toggle Settings `ARONA_AVATAR_PANEL_ENABLED`; `surprised→excited`, `proud→happy`; pemicu thinking/sleepy/worried; catatan blokir kebijakan lebih jelas |
@@ -149,7 +150,7 @@ v0.x–v2.x: fondasi (memory, voice, avatar, behavior, vision, routine, initiati
 
 **Window avatar terpisah (v4.8):** `ui/avatar_window.py` membungkus `AvatarPanel`: window top-level tanpa bingkai, latar transparan, selalu di atas (`Qt.Tool | Frameless | StaysOnTop | DoesNotAcceptFocus`), tak memencuri fokus, tak mengakhiri aplikasi saat ditutup (`WA_QuitOnClose=False`). Tampil hanya bila jendela utama sudah tampil DAN panel aktif (menyala + ada PNG valid). Drag kiri = geser; klik kanan = "Sembunyikan" (sama dengan mematikan toggle Settings). Posisi awal pojok kanan-bawah layar (`AVATAR_WINDOW_*` di constants); posisi awal bisa dipulihkan dari `.env` sejak v4.9. Kolom avatar tertanam di halaman Chat v4.7 dihapus. Transparansi nyata butuh PNG ber-alpha (JPEG/PNG berlatar solid tampil sebagai kotak).
 
-**Resize & persist window avatar (v4.9):** matematika murni (tanpa Qt) di `avatar/window_geometry.py` — `clamp_avatar_scale`, `compute_avatar_size` (= `(round(300*s), round(440*s))`, `s` dijepit 0.50–2.00), `clamp_window_position` (posisi dipertahankan bila ≥ `AVATAR_MIN_VISIBLE_PX`=60 px terlihat di salah satu layar; kalau tidak ditarik PENUH ke layar terdekat). `AvatarWindow` menerima `initial_pos`, `initial_scale`, `persist` (callback; `MainWindow` mengisinya dengan `SettingsService.save_avatar_window_geometry`, nilai awal dari `config.settings.AVATAR_WINDOW_X/Y/SCALE`). Tiga jalur resize: roda mouse (±0.10 per notch, jangkar bawah-tengah), tarik pojok kanan-bawah 18×18 px (jangkar kiri-atas; di luar pojok = geser), menu klik-kanan. Penanda pojok (`_ResizeGrip`) hanya tergambar saat hover. `AvatarPanel` tidak berubah (sudah menskalakan pixmap per ukuran). `AvatarPanel` dibuat transparan terhadap mouse supaya semua event langsung ke window. Simpan ke `.env` debounced (`AVATAR_PERSIST_DEBOUNCE_MS`=350) dan di-flush sinkron di `AvatarWindow.shutdown()` (dipanggil `_perform_cleanup`). Posisi yang dijepit saat dimuat TIDAK ditulis balik (monitor yang dicabut bisa kembali). Batas: ukuran hanya lewat 3 jalur itu (belum ada jendela mini di Settings), blink tetap squash.
+**Resize & persist window avatar (v4.9):** matematika murni (tanpa Qt) di `avatar/window_geometry.py` — `clamp_avatar_scale`, `compute_avatar_size` (= `(round(300*s), round(440*s))`, `s` dijepit 0.50–2.00), `clamp_window_position` (posisi dipertahankan bila ≥ `AVATAR_MIN_VISIBLE_PX`=60 px terlihat di salah satu layar; kalau tidak ditarik PENUH ke layar terdekat). `AvatarWindow` menerima `initial_pos`, `initial_scale`, `persist` (callback; `MainWindow` mengisinya dengan `SettingsService.save_avatar_window_geometry`, nilai awal dari `config.settings.AVATAR_WINDOW_X/Y/SCALE`). Tiga jalur resize: roda mouse (±0.10 per notch, jangkar bawah-tengah), tarik pojok kanan-bawah 18×18 px (jangkar kiri-atas; di luar pojok = geser), menu klik-kanan. Penanda pojok (`_ResizeGrip`) hanya tergambar saat hover. `AvatarPanel` tidak berubah (sudah menskalakan pixmap per ukuran). `AvatarPanel` dibuat transparan terhadap mouse supaya semua event langsung ke window. Simpan ke `.env` debounced (`AVATAR_PERSIST_DEBOUNCE_MS`=350) dan di-flush sinkron di `AvatarWindow.shutdown()` (dipanggil `_perform_cleanup`). Posisi yang dijepit saat dimuat TIDAK ditulis balik (monitor yang dicabut bisa kembali). Batas: ukuran hanya lewat 3 jalur itu (sejak v4.10 juga lewat slider di Settings), blink tetap squash.
 
 ---
 
@@ -160,6 +161,7 @@ Jalankan dari root proyek: `python3 <nama>.py` (GUI: `QT_QPA_PLATFORM=offscreen`
 | Tes | Total (sandbox) | Gagal |
 |---|---|---|
 | `test_v4_9_avatar_window_resize_persist.py` | 105 | 0 |
+| `test_v4_10_settings_size_memory_clear.py` | 58 | 0 |
 | `test_v4_8_avatar_window.py` | 52 | 0 |
 | `test_v4_7_avatar_panel.py` | 127 | 0 |
 | `test_v4_6_qol_docs_sync.py` | 141 | 0 |
@@ -189,7 +191,9 @@ Catatan: `test_v4_0_streaming_presence.py` pada salinan DB mentah dari zip bisa 
 
 ## 8. Belum selesai / terbuka
 
-- **v4.9 uji manual `main_gui.py` (resize roda/pojok/preset, penanda hover, posisi & skala bertahan setelah restart, Reset): NOT YET VERIFIED** sampai Teacher melapor.
+- **v4.10 uji manual `main_gui.py` (slider ukuran dua arah; Delete all memories: konfirmasi HAPUS, cadangan terbentuk, halaman Memory kosong; plus v4.4 skenario C `ARONA_ALLOWED_WORKSPACES` yang belum pernah dicoba): NOT YET VERIFIED** sampai Teacher melapor.
+- **v4.9 uji manual `main_gui.py` (resize roda/pojok/preset, posisi & skala bertahan): dilaporkan Teacher sangat memuaskan, belum diverifikasi Claude.**
+- **Sprite ekspresi tahap 2–3 (excited, angry, thinking, worried, sleepy)**: kode sudah siap (fallback `<expr>_<mouth>` → `neutral_*`); tinggal Teacher menaruh PNG `assets/avatar/<expresi>_closed.png` / `_open.png`. Bukan pekerjaan kode.
 - **v4.8 uji manual `main_gui.py` (window avatar terpisah): dilaporkan Teacher berjalan baik, belum diverifikasi Claude.** v4.7 panel tertanam sudah terlihat berjalan di screenshot Teacher (sprite tampil), tetapi tidak dicatat resmi. v4.0–v4.6 sudah dilaporkan aman oleh Teacher untuk skenario manual masing-masing (v4.6 dilaporkan Teacher berjalan; pencatatan resmi tetap atas laporan Teacher).
 - Aset PNG avatar belum dibuat Teacher (tahap 1: neutral, happy, embarrassed, sad × closed/open). Panel tersembunyi sampai ada PNG valid. Kedip panel hanya efek "squash" ringan (belum ada sprite mata tertutup). `angry` hanya bisa dipicu dari halo merah; thinking/sleepy/worried dari state yang ada.
 - v4.4 skenario C (workspace tambahan lewat `ARONA_ALLOWED_WORKSPACES`) belum dicoba Teacher (opsional).
@@ -206,7 +210,7 @@ Catatan: `test_v4_0_streaming_presence.py` pada salinan DB mentah dari zip bisa 
 Jalankan di root proyek; semua harus lolos:
 
 ```bash
-grep -n '^VERSION = "4.9.0"' config/constants.py           # v4.9
+grep -n '^VERSION = "4.10.0"' config/constants.py          # v4.10
 grep -c "def clamp_window_position" avatar/window_geometry.py # 1 (v4.9)
 grep -c "save_avatar_window_geometry" ui/settings_service.py # 1 (v4.9)
 grep -c "ARONA_AVATAR_WINDOW_SCALE" config/settings.py      # >= 1 (v4.9)
@@ -226,6 +230,7 @@ test -f test_v4_6_qol_docs_sync.py && echo "tes v4.6 ada"
 test -f test_v4_7_avatar_panel.py && echo "tes v4.7 ada"
 test -f test_v4_8_avatar_window.py && echo "tes v4.8 ada"
 test -f test_v4_9_avatar_window_resize_persist.py && echo "tes v4.9 ada"
+test -f test_v4_10_settings_size_memory_clear.py && echo "tes v4.10 ada"
 ```
 
 Bila ada yang gagal, file terkait belum disalin: rekonstruksi dari zip asli + `/mnt/user-data/outputs/v4_*`.

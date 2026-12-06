@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+from pathlib import Path
 from datetime import datetime, timezone
 from contextlib import nullcontext
 from typing import Iterator, Optional
@@ -1386,6 +1387,18 @@ class Companion:
 
     def delete_memory(self, memory_id: int) -> None:
         self._memory_manager.delete_memory(memory_id)
+
+    def backup_memories(self, backup_dir) -> "Path":
+        """v4.10 — Cadangan database memori bertanda waktu di `backup_dir` (dipakai
+        tombol 'Delete all memories' SEBELUM clear_memories). Nama tak menimpa berkas lama."""
+        from datetime import datetime
+        base = Path(backup_dir)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        dest, n = base / f"memory_backup_{stamp}.db", 1
+        while dest.exists():
+            n += 1
+            dest = base / f"memory_backup_{stamp}_{n}.db"
+        return self._memory_manager.backup_to(dest)
 
     def clear_memories(self) -> None:
         """v4.3 — Hapus SEMUA memori jangka panjang: tabel `memories` DAN

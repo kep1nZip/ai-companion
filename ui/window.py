@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QMessageBox,
+    QInputDialog,
+    QApplication,
     QLabel,  # <-- Tambahan Import QLabel
     QStackedWidget,  # <-- v1.1: page switching (Chat / Memory)
 )
@@ -29,6 +31,7 @@ from ui.page_scroll import make_scrollable
 from ui.theme import PALETTE
 from ui.memory_service import MemoryService  # <-- v1.1
 from ui.memory import MemoryPage  # <-- v1.1
+from ui.memory_admin_service import MemoryAdminError, MemoryAdminService  # <-- v4.10
 from ui.voice import VoicePage  # <-- v1.2
 from ui.avatar import AvatarPage  # <-- v1.3
 from ui.settings_service import SettingsService, SettingsSaveError  # <-- v1.4
@@ -50,6 +53,7 @@ from config.constants import (
     VTUBE_STUDIO_URL, VTUBE_PLUGIN_NAME, VTUBE_PLUGIN_DEVELOPER,
     VTUBE_TOKEN_PATH, VTUBE_MODEL_CONFIG_PATH, VTUBE_RECONNECT_INTERVAL,  # <-- Tambahan Konstanta VTube
     AVATAR_ASSETS_DIR, AVATAR_ENERGY_SLEEPY_MAX,  # <-- v4.7
+    MEMORY_BACKUP_DIR, MEMORY_CLEAR_CONFIRM_WORD,  # <-- v4.10
 )
 from config.settings import GEMINI_API_KEY, SPEECH_ENABLED, INITIATIVE_ENABLED, AVATAR_PANEL_ENABLED
 from config.settings import AVATAR_WINDOW_X, AVATAR_WINDOW_Y, AVATAR_WINDOW_SCALE  # <-- v4.9
@@ -192,6 +196,12 @@ class MainWindow(QMainWindow):
         self._settings_page = SettingsPage(self._settings_service)
         self._settings_page.open_developer_dashboard_requested.connect(self._handle_open_developer_dashboard)
         self._settings_page.avatar_panel_toggled.connect(self._on_avatar_panel_toggled)  # v4.7
+        # v4.10: slider ukuran <-> window avatar (dua arah) & hapus-semua-memori (jalur admin terpisah).
+        self._settings_page.avatar_scale_requested.connect(self._avatar_window.set_scale)
+        self._avatar_window.scale_changed.connect(self._settings_page.set_avatar_scale_display)
+        self._settings_page.set_avatar_scale_display(self._avatar_window.scale)
+        self._memory_admin = MemoryAdminService(self._companion, Path(__file__).resolve().parent.parent / MEMORY_BACKUP_DIR)
+        self._settings_page.clear_memory_requested.connect(self._on_clear_memory_requested)
         # v3.1 Phase 6 — pola IDENTIK baris di atas.
         self._settings_page.restart_requested.connect(self._handle_restart_requested)
         # v1.5: VisionPage reuses self._companion directly — Vision.capture()/
@@ -358,6 +368,33 @@ class MainWindow(QMainWindow):
 
     def _avatar_panel_thinking(self) -> None:
         self._avatar_panel.set_expression(Expression.THINKING)
+
+    def _confirm_clear_memory(self) -> bool:
+        """Dialog konfirmasi hapus-semua-memori: harus mengetik kata konfirmasi persis."""
+        text, ok = QInputDialog.getText(
+            self,
+            "Delete all memories",
+            "Ini menghapus SEMUA memori jangka panjang dan ringkasan sesi Arona. "
+            "Cadangan database dibuat otomatis lebih dulu.\n\n"
+            f"Ketik {MEMORY_CLEAR_CONFIRM_WORD} untuk melanjutkan:",
+        )
+        return bool(ok) and text.strip() == MEMORY_CLEAR_CONFIRM_WORD
+
+    def _on_clear_memory_requested(self) -> None:
+        if not self._confirm_clear_memory():
+            self.statusBar().showMessage("Penghapusan memori dibatalkan.", 4000)
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            backup_path = self._memory_admin.backup_and_clear()
+        except MemoryAdminError as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, "Delete all memories", str(e))
+            return
+        QApplication.restoreOverrideCursor()
+        self._memory_page.refresh()
+        self.statusBar().showMessage("Semua memori dihapus.", 6000)
+        QMessageBox.information(self, "Delete all memories", f"Semua memori dihapus.\nCadangan: {backup_path}")
 
     def _on_avatar_panel_toggled(self, enabled: bool) -> None:
         self._avatar_panel.set_enabled(enabled)

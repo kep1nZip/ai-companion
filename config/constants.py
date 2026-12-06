@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.9.0"
+VERSION = "4.10.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -184,6 +184,9 @@ AVATAR_WINDOW_MIN_SCALE = 0.50       # 150x220
 AVATAR_WINDOW_MAX_SCALE = 2.00       # 600x880
 AVATAR_WINDOW_SCALE_STEP = 0.10      # per 1 klik roda mouse (120 satuan delta)
 AVATAR_RESIZE_GRIP_SIZE = 18         # sisi persegi pojok kanan-bawah (px) untuk tarik-ubah-ukuran
+AVATAR_SIZE_SLIDER_STEP_PERCENT = 5   # v4.10 — langkah slider ukuran avatar di Settings (%)
+MEMORY_BACKUP_DIR = "database/backups"   # v4.10 — cadangan otomatis sebelum 'Delete all memories'
+MEMORY_CLEAR_CONFIRM_WORD = "HAPUS"      # v4.10 — kata yang harus diketik untuk mengonfirmasi hapus-semua
 AVATAR_PERSIST_DEBOUNCE_MS = 350     # jeda sebelum posisi/skala ditulis ke .env
 AVATAR_MIN_VISIBLE_PX = 60           # minimal bagian window yang harus terlihat di sebuah layar
 AVATAR_SIZE_PRESETS = (("Kecil (75%)", 0.75), ("Normal (100%)", 1.0), ("Besar (135%)", 1.35))
