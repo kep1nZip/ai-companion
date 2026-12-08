@@ -2,7 +2,7 @@
 
 > A modular desktop AI Companion powered by Google Gemini or a local LM Studio model, featuring streaming chat, memory, emotions, voice, vision, safe desktop automation, and Live2D avatar integration.
 >
-> **Current version: v4.10.0**
+> **Current version: v4.11.0**
 
 ![Python](https://img.shields.io/badge/Python-3.13-blue)
 ![Gemini](https://img.shields.io/badge/Google-Gemini%202.5-orange)
@@ -227,6 +227,7 @@ Each module is isolated and independently testable.
 - v4.7 built-in 2D PNG avatar panel (`assets/avatar/<expression>_closed.png` / `_open.png`) + expression alignment
 - v4.8 the avatar moves to a separate always-on-top window (`ui/avatar_window.py`)
 - v4.9 resizable (wheel / corner grip / right-click presets, aspect locked) and persistent (position + scale in `.env`, screen-safe) avatar window
+- v4.11 first-run / post-wipe **curiosity onboarding**: while Arona knows nothing about you yet (no stored facts; internal `__ARONA_*` state rows don't count) she greets warmly and asks at most 1-2 light get-to-know-you questions per turn (what to call you, age, interests), her baseline mood is `curious` (avatar `thinking`), and it stops by itself as soon as the first fact is saved. After *Delete all memories…* the chat history and bubbles are cleared too, so she starts fresh. No startup LLM call, no new tables; never used in autonomous messages.
 - v4.10 avatar size slider in Settings (two-way with wheel / corner / presets) and a guarded **Delete all memories…** button (type `HAPUS` to confirm; an automatic backup is written to `database/backups/` first). The Memory page itself stays read-only.
 
 ---
@@ -332,6 +333,7 @@ Run an offline test (example)
 ```bash
 python test_v4_9_avatar_window_resize_persist.py
 python test_v4_10_settings_size_memory_clear.py
+python test_v4_11_curiosity_onboarding.py
 ```
 
 See `ARONA_HANDOFF_CONTEXT.md` for the full list of test suites and `.env` settings.

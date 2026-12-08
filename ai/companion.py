@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from google.genai import types
 
-from ai.personality import load_prompts, load_automation_rules
+from ai.personality import load_prompts, load_automation_rules, load_onboarding_rules
 from ai.prompt_builder import build_system_prompt
 from ai.providers.base import LanguageModelProvider, ProviderError, ProviderRateLimitError, ProviderResponseError
 from ai.providers.gemini_provider import GeminiProvider
@@ -56,6 +56,8 @@ from ai.context_builder import ContextBuilder, categorize_continuity
 from database.memory_manager import MemoryManager, Memory, SessionEpisode
 from behavior.behavior_engine import BehaviorEngine
 from behavior.behavior_state import BehaviorState, DEFAULT_BEHAVIOR_STATE
+from behavior.mood import Mood
+from dataclasses import replace as _dc_replace
 from vision.vision import Vision
 from vision.vision_context import VisionContext
 from config.settings import GEMINI_API_KEY, CONVERSATION_HISTORY_MAX_MESSAGES, CROSS_SESSION_ENABLED, AUTOMATION_ENABLED
@@ -1414,7 +1416,27 @@ class Companion:
     # ---------- Behavior ----------
 
     def current_behavior_state(self) -> BehaviorState:
-        return self._behavior_engine.current
+        state = self._behavior_engine.current
+        # v4.11 — baseline mood `curious` selama mode perkenalan (hanya bila mood masih netral;
+        # state engine TIDAK diubah, jadi otomatis kembali normal saat onboarding selesai).
+        try:
+            if state.internal.mood is Mood.NEUTRAL and self.is_onboarding_active():
+                return _dc_replace(state, internal=_dc_replace(state.internal, mood=Mood.CURIOUS))
+        except Exception as e:  # noqa: BLE001 — jangan sampai state gagal hanya karena cek onboarding
+            logger.debug("Baseline mood onboarding dilewati: {}", e)
+        return state
+
+    # ---------- Onboarding (v4.11) ----------
+
+    def is_onboarding_active(self) -> bool:
+        """v4.11 — True selama BELUM ada satu pun fakta tentang Teacher di memori (baris
+        status internal `__ARONA_*` tidak dihitung). 100% state-driven: lulus otomatis
+        begitu satu memory tersimpan; tidak ada flag/berkas/tabel baru. Gagal baca -> False."""
+        try:
+            return self._memory_manager.count_active_memories() == 0
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Cek onboarding gagal, dianggap tidak aktif: {}", e)
+            return False
 
     # ---------- Vision ----------
 
@@ -1815,6 +1837,17 @@ class Companion:
             # kandidat).
             memories = []
             self._last_memory_context_text = ""
+
+        # v4.11 — arahan perkenalan: HANYA chat normal (method ini; TIDAK PERNAH
+        # `_build_autonomous_contents`) dan hanya selama memori Teacher masih kosong.
+        # Ditaruh SEBELUM riwayat (setelah blok memori) supaya pesan Teacher tetap
+        # Content user TERAKHIR (kontrak v4.3) dan note v3.3/v3.7 tetap paling dekat
+        # titik generasi; saat onboarding riwayat pendek, jadi arahan tetap terbaca.
+        # Sama untuk Local & Gemini (tanpa percabangan provider).
+        if self.is_onboarding_active():
+            onboarding_text = load_onboarding_rules()
+            if onboarding_text:
+                contents.append(types.Content(role="user", parts=[types.Part(text=onboarding_text)]))
 
         contents.extend(history)
 

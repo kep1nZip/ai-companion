@@ -275,7 +275,7 @@ with tempfile.TemporaryDirectory() as tmp:
     t47 = (ROOT / "test_v4_7_avatar_panel.py").read_text(encoding="utf-8")
     check("T08 tes v4.7: dispose() menunggu semua QThread selesai (rapikan pesan 'QThread: Destroyed')", "_t.wait(3000)" in t47 and "isinstance(v, QThread)" in t47)
     readme = (ROOT / "README.md").read_text(encoding="utf-8"); hand = (ROOT / "ARONA_HANDOFF_CONTEXT.md").read_text(encoding="utf-8")
-    check("T08 README: v4.10, slider ukuran, Delete all memories, cadangan & perintah tes", "v4.10.0" in readme and "Delete all memories" in readme and "database/backups" in readme and "test_v4_10_settings_size_memory_clear.py" in readme)
+    check("T08 README: v4.10, slider ukuran, Delete all memories, cadangan & perintah tes", "v4.10" in readme and "Delete all memories" in readme and "database/backups" in readme and "test_v4_10_settings_size_memory_clear.py" in readme)
     check("T08 HANDOFF: v4.10, memory_admin_service, backup_memories & tes v4.10 tercatat", "v4.10" in hand and "memory_admin_service" in hand and "backup_memories" in hand and "test_v4_10_settings_size_memory_clear.py" in hand)
     for f in ("ui/memory_admin_service.py", "ui/settings.py", "ui/memory.py", "ui/window.py", "ui/avatar_window.py", "ai/companion.py", "database/memory_manager.py", "config/constants.py"):
         text = (ROOT / f).read_text(encoding="utf-8", newline="")

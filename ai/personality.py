@@ -20,6 +20,11 @@ _FILES = {
 # per giliran oleh Companion, hanya saat ARONA_AUTOMATION_ENABLED=True).
 AUTOMATION_RULES_FILE = "automation_rules.txt"
 
+# v4.11 — arahan perkenalan (memori Sensei masih kosong). Sama seperti aturan aksi:
+# SENGAJA bukan bagian system prompt (yang juga dipakai alur autonomous); disuntik per
+# giliran chat normal oleh Companion saja, dan dimuat eksplisit (bukan scan folder).
+ONBOARDING_RULES_FILE = "onboarding_rules.txt"
+
 
 class PromptLoadError(Exception):
     """Terjadi saat file prompt wajib gagal dimuat."""
@@ -50,5 +55,14 @@ def load_automation_rules() -> str:
     fitur otomasi lalu hanya tidak diminta dari model, tidak ada crash)."""
     try:
         return (PROMPTS_DIR / AUTOMATION_RULES_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def load_onboarding_rules() -> str:
+    """v4.11 — arahan mode perkenalan (kosong bila file tidak ada/tak terbaca: Arona
+    hanya tidak mendapat arahan itu, tidak ada crash). Pola sama dengan load_automation_rules()."""
+    try:
+        return (PROMPTS_DIR / ONBOARDING_RULES_FILE).read_text(encoding="utf-8").strip()
     except OSError:
         return ""

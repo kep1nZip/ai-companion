@@ -202,6 +202,7 @@ class MainWindow(QMainWindow):
         self._settings_page.set_avatar_scale_display(self._avatar_window.scale)
         self._memory_admin = MemoryAdminService(self._companion, Path(__file__).resolve().parent.parent / MEMORY_BACKUP_DIR)
         self._settings_page.clear_memory_requested.connect(self._on_clear_memory_requested)
+        self._refresh_avatar_expression()  # v4.11: ekspresi awal (mis. 'thinking' saat mode perkenalan)
         # v3.1 Phase 6 — pola IDENTIK baris di atas.
         self._settings_page.restart_requested.connect(self._handle_restart_requested)
         # v1.5: VisionPage reuses self._companion directly — Vision.capture()/
@@ -369,6 +370,24 @@ class MainWindow(QMainWindow):
     def _avatar_panel_thinking(self) -> None:
         self._avatar_panel.set_expression(Expression.THINKING)
 
+    def _refresh_avatar_expression(self) -> None:
+        """v4.11 — selaraskan ekspresi/mood avatar dengan state perilaku saat ini (defensif)."""
+        try:
+            state = self._companion.current_behavior_state()
+            self._update_avatar_panel("", state)
+            self._avatar_worker.apply_mood(state.internal.mood.value)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Penyegaran ekspresi avatar dilewati: {}", e)
+
+    def _reset_chat_after_memory_wipe(self) -> None:
+        """v4.11 — setelah 'Delete all memories…' sukses: batalkan kartu aksi yang menunggu,
+        bersihkan riwayat percakapan aktif & bubble chat (tanpa menghidupkan lagi isi lama
+        sebagai episode: watermark sudah disetel oleh clear_memories), lalu segarkan avatar."""
+        self._cancel_pending_action()
+        self._companion.clear_history()
+        self._chat_area.clear_messages()
+        self._refresh_avatar_expression()
+
     def _confirm_clear_memory(self) -> bool:
         """Dialog konfirmasi hapus-semua-memori: harus mengetik kata konfirmasi persis."""
         text, ok = QInputDialog.getText(
@@ -392,6 +411,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Delete all memories", str(e))
             return
         QApplication.restoreOverrideCursor()
+        self._reset_chat_after_memory_wipe()  # v4.11: sesi baru = mode perkenalan langsung
         self._memory_page.refresh()
         self.statusBar().showMessage("Semua memori dihapus.", 6000)
         QMessageBox.information(self, "Delete all memories", f"Semua memori dihapus.\nCadangan: {backup_path}")

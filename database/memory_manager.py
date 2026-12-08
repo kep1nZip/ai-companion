@@ -409,6 +409,18 @@ class MemoryManager:
                 break
         return fresh
 
+    def count_active_memories(self, exclude_internal: bool = True) -> int:
+        """v4.11 — jumlah memory berstatus active. Default MENGECUALIKAN baris status
+        internal Arona (awalan `__ARONA_`, mis. internal state/relationship/riwayat
+        routine & initiative yang ikut disimpan di tabel ini): yang dihitung hanya fakta
+        tentang Teacher. Read-only."""
+        query, params = "SELECT COUNT(*) FROM memories WHERE status = ?", [STATUS_ACTIVE]
+        if exclude_internal:
+            query += " AND content NOT LIKE ? ESCAPE '\\'"
+            params.append("\\_\\_ARONA\\_%")
+        with self._connect() as conn:
+            return int(conn.execute(query, params).fetchone()[0])
+
     def count_session_episodes(self) -> int:
         with self._connect() as conn:
             return conn.execute("SELECT COUNT(*) FROM session_episodes").fetchone()[0]
