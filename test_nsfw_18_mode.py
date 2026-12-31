@@ -172,6 +172,24 @@ with tempfile.TemporaryDirectory() as tmp:
         win._avatar_window.shutdown()
         win.hide()
 
+# T07: Dynamic System Prompt Override & Relationship=100 Boost
+from ai.prompt_builder import build_system_prompt
+from ai.providers.local_provider import LocalProvider
+nsfw_sys = build_system_prompt(P.load_nsfw_prompts())
+check("T07 Dynamic System Prompt Override & Relationship=100 Boost: menghapus 'only Teacher\'s assistant'", "only Teacher's assistant" not in nsfw_sys and "Adult 18+" in nsfw_sys)
+lp = LocalProvider(system_prompt="BASE_SYS", model_name="qwen")
+lp.set_nsfw_mode(True, nsfw_sys)
+check("T07 LocalProvider hot-swaps system prompt saat NSFW ON", lp._system_prompt == nsfw_sys and lp._temperature >= 0.92)
+lp.set_nsfw_mode(False)
+check("T07 LocalProvider mengembalikan system prompt asli saat NSFW OFF", lp._system_prompt == "BASE_SYS")
+
+with tempfile.TemporaryDirectory() as tmp2:
+    p_boost = FakeProvider()
+    c_boost = make_companion(str(Path(tmp2) / "boost.db"), p_boost, nsfw=True)
+    c_boost.chat("Peluk aku sekarang")
+    ephemeral_msg = all_texts(p_boost.seen[-1])[0]
+    check("T07 Ephemeral Context memproyeksikan Trust/Affection 100 saat NSFW ON", "Trust: 100" in ephemeral_msg and "Affection: 100" in ephemeral_msg)
+
 failed = 0
 for name, ok in results:
     print("✅" if ok else "❌", name)

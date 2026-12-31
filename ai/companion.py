@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from google.genai import types
 
-from ai.personality import load_prompts, load_automation_rules, load_onboarding_rules, load_playful_rules, load_nsfw_rules
+from ai.personality import load_prompts, load_nsfw_prompts, load_automation_rules, load_onboarding_rules, load_playful_rules, load_nsfw_rules
 from ai.prompt_builder import build_system_prompt
 from ai.providers.base import LanguageModelProvider, ProviderError, ProviderRateLimitError, ProviderResponseError
 from ai.providers.gemini_provider import GeminiProvider
@@ -369,6 +369,7 @@ class Companion:
         self._automation_enabled = AUTOMATION_ENABLED if enable_automation is None else bool(enable_automation)
         self._playful_mode_enabled = bool(PLAYFUL_MODE_ENABLED)
         self._nsfw_mode_enabled = bool(NSFW_MODE_ENABLED)
+        self._sync_provider_nsfw_mode()
         self._issued_actions = {}
         self._turn_outcome = None
         # v2.1 — Async Memory Extraction: MemoryExtractor & MemoryManager
@@ -818,6 +819,10 @@ class Companion:
         if not decision_result.should_start:
             return None
 
+        # Isolasi autonomous: pastikan system prompt kembali standar selama panggilan otonom
+        setter = getattr(self._gemini, 'set_nsfw_mode', None)
+        if callable(setter) and self.is_nsfw_enabled():
+            setter(False, None)
         contents = self._build_autonomous_contents(behavior_state, vision_context, routine_event, decision_result)
         if not contents:
             logger.warning("Autonomous context kosong, batal bicara.")
@@ -1445,6 +1450,43 @@ class Companion:
     def set_nsfw_enabled(self, enabled: bool) -> None:
         """v4.12+ — mode dewasa NSFW 18+ berlaku mulai giliran chat berikutnya (tanpa restart)."""
         self._nsfw_mode_enabled = bool(enabled)
+        self._sync_provider_nsfw_mode()
+
+    def _sync_provider_nsfw_mode(self) -> None:
+        """Sinkronkan override system_prompt & safety filter pada provider aktif secara live."""
+        provider = getattr(self, "_gemini", None)
+        setter = getattr(provider, "set_nsfw_mode", None)
+        if not callable(setter):
+            return
+        try:
+            enabled = self.is_nsfw_enabled()
+            nsfw_sys = build_system_prompt(load_nsfw_prompts()) if enabled else None
+            setter(enabled, nsfw_sys)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Gagal menyinkronkan NSFW system prompt ke provider: {}", e)
+
+    def _effective_behavior_for_context(self, behavior_state: BehaviorState) -> BehaviorState:
+        """Saat NSFW 18+ aktif, proyeksikan Trust/Comfort/Affection=100 ke Ephemeral Context
+        agar model tidak tertahan di fase awal kenal/malu-malu, tanpa mengubah SQLite."""
+        if not self.is_nsfw_enabled():
+            return behavior_state
+        try:
+            rel = behavior_state.relationship
+            maxed_rel = _dc_replace(
+                rel,
+                trust=_dc_replace(rel.trust, current=100),
+                comfort=_dc_replace(rel.comfort, current=100),
+                affection=_dc_replace(rel.affection, current=100),
+                respect=_dc_replace(rel.respect, current=100),
+                familiarity=_dc_replace(rel.familiarity, current=100),
+            )
+            emo = behavior_state.emotion
+            if emo.current.value in ("neutral", "embarrassed"):
+                happy_enum = getattr(emo.current.__class__, "HAPPY", emo.current)
+                emo = _dc_replace(emo, current=happy_enum, intensity=0.85)
+            return _dc_replace(behavior_state, relationship=maxed_rel, emotion=emo)
+        except Exception:  # noqa: BLE001
+            return behavior_state
 
     # ---------- Onboarding (v4.11) ----------
 
@@ -1795,8 +1837,10 @@ class Companion:
         self._last_episode_context = episode_context
 
         try:
+            # Pastikan provider selalu sinkron walau diinstansiasi tanpa __init__ atau baru di-toggle
+            self._sync_provider_nsfw_mode()
             ephemeral_text = self._context_builder.build(
-                behavior_state,
+                self._effective_behavior_for_context(behavior_state),
                 vision_context=vision_context,
                 routine_event=routine_event,
                 decision_result=decision_result,
