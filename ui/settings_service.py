@@ -6,7 +6,7 @@ from pathlib import Path
 from dotenv import find_dotenv, set_key
 
 from config import constants
-from config.settings import GEMINI_API_KEY, AI_PROVIDER, LOCAL_PROVIDER_MODEL_NAME, MEMORY_PROVIDER, VISION_PROVIDER, AVATAR_PANEL_ENABLED
+from config.settings import GEMINI_API_KEY, AI_PROVIDER, LOCAL_PROVIDER_MODEL_NAME, MEMORY_PROVIDER, VISION_PROVIDER, AVATAR_PANEL_ENABLED, PLAYFUL_MODE_ENABLED
 from config.logger import logger
 
 
@@ -65,6 +65,11 @@ class SettingsService:
         # v4.7: status panel avatar sesi berjalan (awal dari .env). Berlaku langsung;
         # .env hanya supaya pilihan diingat saat aplikasi dibuka lagi.
         self._avatar_panel_enabled: bool = bool(AVATAR_PANEL_ENABLED)
+        self._playful_mode_enabled: bool = bool(PLAYFUL_MODE_ENABLED)  # v4.12
+
+    @property
+    def playful_mode_enabled(self) -> bool:
+        return self._playful_mode_enabled
 
     @property
     def avatar_panel_enabled(self) -> bool:
@@ -226,6 +231,12 @@ class SettingsService:
         .env yang sama. Berlaku langsung di sesi berjalan (MainWindow);
         .env hanya supaya pilihan diingat saat aplikasi dibuka lagi."""
         self._write_env_key("ARONA_INITIATIVE_ENABLED", "true" if enabled else "false")
+
+    def save_playful_mode_enabled(self, enabled: bool) -> None:
+        """v4.12 — Simpan toggle mode persona jahil ke .env yang sama. Berlaku langsung di
+        sesi berjalan (state sesi diperbarui dulu); .env supaya diingat setelah restart."""
+        self._playful_mode_enabled = bool(enabled)
+        self._write_env_key("ARONA_PLAYFUL_MODE_ENABLED", "true" if enabled else "false")
 
     def save_avatar_panel_enabled(self, enabled: bool) -> None:
         """v4.7 — Simpan pilihan panel avatar PNG (toggle di Settings) ke .env

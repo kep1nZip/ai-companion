@@ -25,6 +25,10 @@ AUTOMATION_RULES_FILE = "automation_rules.txt"
 # giliran chat normal oleh Companion saja, dan dimuat eksplisit (bukan scan folder).
 ONBOARDING_RULES_FILE = "onboarding_rules.txt"
 
+# v4.12 — overlay persona jahil (opt-in lewat Settings). Sama: SENGAJA bukan bagian `_FILES`,
+# disuntik per giliran chat normal oleh Companion saja (tak pernah autonomous), dimuat eksplisit.
+PLAYFUL_RULES_FILE = "playful_rules.txt"
+
 
 class PromptLoadError(Exception):
     """Terjadi saat file prompt wajib gagal dimuat."""
@@ -55,6 +59,15 @@ def load_automation_rules() -> str:
     fitur otomasi lalu hanya tidak diminta dari model, tidak ada crash)."""
     try:
         return (PROMPTS_DIR / AUTOMATION_RULES_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def load_playful_rules() -> str:
+    """v4.12 — overlay persona jahil. File hilang/kosong/tak terbaca -> "" (tanpa crash).
+    Isinya bisa diedit Teacher sebagai teks biasa. Pola sama dengan load_onboarding_rules()."""
+    try:
+        return (PROMPTS_DIR / PLAYFUL_RULES_FILE).read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 

@@ -217,6 +217,7 @@ with tempfile.TemporaryDirectory() as tmp:
              mock.patch("ui.settings_service.AVATAR_PANEL_ENABLED", enabled), \
              mock.patch.object(SettingsService, "_write_env_key", mock.MagicMock()):
             win = W.MainWindow(comp, vision, perf)
+        win._voice_manager._tts = mock.Mock(); win._voice_manager._player = mock.Mock(); win._voice_manager.set_speech_enabled(False)  # v4.12: hermetik, tanpa SpeakWorker/TTS asli
         return win, comp
 
     def dispose(w):

@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for m, flag in (("closed", False), ("open", True)):
             sel = R.resolve(e, flag)
             ok &= sel.path == FULL / f"{e}_{m}.png" and sel.expression == e and sel.mouth_open is flag
-    check("T01 <ekspresi>_closed/open.png valid terpilih tepat untuk SEMUA 9 nilai Expression", ok and len(ALL_EXPR) == 9)
+    check("T01 <ekspresi>_closed/open.png valid terpilih tepat untuk SEMUA nilai Expression (9 di v4.7, 10 sejak v4.12)", ok and len(ALL_EXPR) >= 9)
     check("T01 menerima enum Expression maupun string (huruf besar/spasi dinormalkan)", R.find(Expression.HAPPY, False) == FULL / "happy_closed.png" and R.find("  SAD ", True) == FULL / "sad_open.png")
     check("T01 ekspresi tak dikenal/None/kosong -> neutral (tak crash)", R.find("bukan-ekspresi", False) == FULL / "neutral_closed.png" and R.find(None, True) == FULL / "neutral_open.png" and R.find("", False) == FULL / "neutral_closed.png")
     check("T01 ekspresi dengan path-traversal tak membaca di luar folder aset", R.find("../../etc/passwd", False) == FULL / "neutral_closed.png")
@@ -332,6 +332,10 @@ with tempfile.TemporaryDirectory() as tmp:
              mock.patch("ui.settings_service.SettingsService.save_speech_enabled", mock.MagicMock()), \
              mock.patch("ui.settings_service.SettingsService.save_initiative_enabled", mock.MagicMock()):
             win = W.MainWindow(comp, vision, perf)
+        # v4.12: hermetik — TTS/pemutar asli TIDAK boleh jalan (di mesin dengan suara nyala ia memulai SpeakWorker sungguhan
+        # yang tertimpa saat masih berjalan -> 'QThread: Destroyed while thread is still running' fatal). Suara dimatikan;
+        # T07 menyalakannya sendiri dengan TTS palsu.
+        win._voice_manager._tts = mock.Mock(); win._voice_manager._player = mock.Mock(); win._voice_manager.set_speech_enabled(False)
         win.resize(1000, 700); win.show(); app.processEvents(); win._on_navigate("chat"); app.processEvents()
         return win, comp
 

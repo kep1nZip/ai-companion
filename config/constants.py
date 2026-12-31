@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 APP_NAME = "Arona"
-VERSION = "4.11.0"
+VERSION = "4.12.0"
 MODEL_NAME = "gemini-3.6-flash"
 TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
 TTS_VOICE_NAME = "Zephyr"
@@ -169,6 +169,7 @@ IDLE_BREATHING_AMPLITUDE = 0.5
 # v4.7 — Panel avatar 2D PNG bawaan aplikasi (tanpa VTube Studio). Sprite milik
 # Teacher: assets/avatar/<ekspresi>_closed.png & <ekspresi>_open.png.
 AVATAR_PANEL_ENABLED_DEFAULT = True
+PLAYFUL_MODE_ENABLED_DEFAULT = False   # v4.12 — mode persona jahil (opt-in, default MATI)
 AVATAR_ASSETS_DIR = "assets/avatar"
 AVATAR_MOUTH_OPEN_THRESHOLD = 0.25   # nilai MouthOpen >= ini -> sprite *_open
 AVATAR_IDLE_INTERVAL_MS = 60         # interval QTimer gerak idle panel

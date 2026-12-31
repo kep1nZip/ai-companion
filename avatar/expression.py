@@ -15,6 +15,7 @@ class Expression(Enum):
     THINKING = "thinking"
     SLEEPY = "sleepy"
     WORRIED = "worried"
+    NAUGHTY = "naughty"   # v4.12 — jahil/iseng (senyum usil); hanya dipilih saat playful_mode aktif
 
 
 _HALO_PATTERN = re.compile(r"\(([^)]*halo[^)]*)\)", re.IGNORECASE)
@@ -61,16 +62,42 @@ def expression_from_mood(mood_value: Optional[str]) -> Expression:
     return _MOOD_TO_EXPRESSION.get((mood_value or "").strip().lower(), Expression.NEUTRAL)
 
 
+# v4.12 — penanda iseng/teasing di balasan (tawa kecil / emoji senyum usil). Non-seksual.
+_TEASE_CUE = re.compile(r"\b(?:he(?:he)+|hi(?:hi)+|fu(?:fu)+|ufufu+|ci+e{2,})\b|[\U0001F60F\U0001F61C\U0001F61D\U0001F63C]", re.IGNORECASE)
+_PLAYFUL_KEEP = (Expression.SAD, Expression.ANGRY, Expression.WORRIED, Expression.SLEEPY, Expression.THINKING)
+_PLAYFUL_TO_NAUGHTY = (Expression.HAPPY, Expression.EXCITED, Expression.EMBARRASSED)
+
+
 def resolve_expression(
     reply_text: str,
     emotion_value: Optional[str],
     mood_value: Optional[str],
     energy_value: Optional[int],
     sleepy_energy_max: int = 20,
+    playful_mode: bool = False,
 ) -> Expression:
     """Prioritas deterministik: halo non-netral di balasan -> emosi sesaat
     non-netral -> energi sangat rendah (sleepy) -> mood (sleepy/lonely/curious/
-    focused) -> neutral. Tanpa LLM, tanpa I/O."""
+    focused) -> neutral. Tanpa LLM, tanpa I/O.
+
+    v4.12: bila `playful_mode` (default False = perilaku lama persis) hasil dasar HAPPY/EXCITED/
+    EMBARRASSED, atau NEUTRAL dengan penanda iseng di balasan, menjadi NAUGHTY; SAD/ANGRY/WORRIED/
+    SLEEPY/THINKING tidak pernah ditimpa."""
+    base = _resolve_base_expression(reply_text, emotion_value, mood_value, energy_value, sleepy_energy_max)
+    if not playful_mode or base in _PLAYFUL_KEEP:
+        return base
+    if base in _PLAYFUL_TO_NAUGHTY or (base == Expression.NEUTRAL and _TEASE_CUE.search(reply_text or "")):
+        return Expression.NAUGHTY
+    return base
+
+
+def _resolve_base_expression(
+    reply_text: str,
+    emotion_value: Optional[str],
+    mood_value: Optional[str],
+    energy_value: Optional[int],
+    sleepy_energy_max: int,
+) -> Expression:
     halo = HaloMapper().match(reply_text or "")
     if halo is not None and halo != Expression.NEUTRAL:
         return halo

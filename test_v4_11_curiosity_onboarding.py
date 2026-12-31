@@ -287,7 +287,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("T09 tidak ada jenis aksi baru (tetap 8)", len(ALL_ACTION_TYPES) == 8)
     check("T09 onboarding hanya disuntik di _build_contents (satu pemanggil load_onboarding_rules di companion.py)", csrc.count("load_onboarding_rules()") == 1)
     readme = (ROOT / "README.md").read_text(encoding="utf-8"); hand = (ROOT / "ARONA_HANDOFF_CONTEXT.md").read_text(encoding="utf-8")
-    check("T09 README: v4.11, mode perkenalan, perintah tes", "v4.11.0" in readme and "onboarding" in readme.lower() and "test_v4_11_curiosity_onboarding.py" in readme)
+    check("T09 README: v4.11, mode perkenalan, perintah tes", "v4.11" in readme and "onboarding" in readme.lower() and "test_v4_11_curiosity_onboarding.py" in readme)
     check("T09 HANDOFF: v4.11, is_onboarding_active, onboarding_rules.txt, count_active_memories & tes v4.11 tercatat", "v4.11" in hand and all(k in hand for k in ("is_onboarding_active", "onboarding_rules.txt", "count_active_memories", "test_v4_11_curiosity_onboarding.py")))
     for f in ("ai/companion.py", "ai/personality.py", "database/memory_manager.py", "ui/window.py", "config/constants.py"):
         text = (ROOT / f).read_text(encoding="utf-8", newline=""); tree = ast.parse(text); dup = []

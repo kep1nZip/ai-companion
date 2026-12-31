@@ -75,6 +75,7 @@ class SettingsPage(QWidget):
     # v4.7: toggle panel avatar PNG berlaku LANGSUNG (tanpa Apply/restart); pola sama
     # dengan Signal lain: SettingsPage tidak menyentuh panel, hanya MEMINTA MainWindow.
     avatar_panel_toggled = Signal(bool)
+    playful_mode_toggled = Signal(bool)   # v4.12: MainWindow yang menerapkan ke Companion/avatar
     # v4.10: slider ukuran avatar (skala 0.50-2.00) & tombol hapus-semua-memori hanya
     # MEMINTA MainWindow (pola sama); SettingsPage tidak menyentuh window/Companion.
     avatar_scale_requested = Signal(float)
@@ -227,6 +228,12 @@ class SettingsPage(QWidget):
         self._avatar_panel_checkbox.toggled.connect(self._on_avatar_panel_checkbox)
         layout.addWidget(self._avatar_panel_checkbox)
 
+        # v4.12: persona jahil/teasing (opt-in, default MATI). Berlaku langsung tanpa restart.
+        self._playful_mode_checkbox = QCheckBox("Enable playful / mischievous persona mode")
+        self._playful_mode_checkbox.setToolTip("Arona jadi lebih iseng & suka meledek Sensei (non-seksual). Isi arahan bisa diedit di prompts/playful_rules.txt. Sprite opsional: assets/avatar/naughty_closed.png / naughty_open.png.")
+        self._playful_mode_checkbox.toggled.connect(self._on_playful_mode_checkbox)
+        layout.addWidget(self._playful_mode_checkbox)
+
         # v4.10: ukuran window avatar (sinkron dua arah dengan roda/pojok/menu klik-kanan).
         size_row = QHBoxLayout()
         self._avatar_size_label = QLabel("Avatar size: 100%")
@@ -308,6 +315,13 @@ class SettingsPage(QWidget):
         super().showEvent(event)
         self._load_snapshot()
 
+    def _on_playful_mode_checkbox(self, checked: bool) -> None:
+        try:
+            self._service.save_playful_mode_enabled(checked)
+        except Exception as e:  # noqa: BLE001 — toggle tetap berlaku di sesi ini
+            logger.warning("Settings GUI: simpan toggle mode jahil gagal: {}", e)
+        self.playful_mode_toggled.emit(bool(checked))
+
     def _on_avatar_panel_checkbox(self, checked: bool) -> None:
         try:
             self._service.save_avatar_panel_enabled(checked)
@@ -334,6 +348,9 @@ class SettingsPage(QWidget):
 
     def _load_snapshot(self) -> None:
         snapshot = self._service.get_snapshot()
+        self._playful_mode_checkbox.blockSignals(True)
+        self._playful_mode_checkbox.setChecked(bool(getattr(self._service, "playful_mode_enabled", False)))
+        self._playful_mode_checkbox.blockSignals(False)
         self._avatar_panel_checkbox.blockSignals(True)
         self._avatar_panel_checkbox.setChecked(bool(getattr(self._service, "avatar_panel_enabled", True)))
         self._avatar_panel_checkbox.blockSignals(False)

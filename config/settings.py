@@ -77,6 +77,8 @@ INITIATIVE_ENABLED = os.getenv("ARONA_INITIATIVE_ENABLED", "true").strip().lower
 # disimpan ke .env oleh SettingsService.save_avatar_panel_enabled). Default:
 # nyala; panel tetap tersembunyi otomatis bila belum ada PNG valid.
 # "0/false/no/off" = mati.
+# v4.12 — mode persona jahil/teasing: opt-in, default MATI. Hanya "true"/"1"/"yes"/"on" yang menyalakan; kosong/rusak -> False.
+PLAYFUL_MODE_ENABLED = os.getenv("ARONA_PLAYFUL_MODE_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 AVATAR_PANEL_ENABLED = os.getenv("ARONA_AVATAR_PANEL_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 
 # v4.9 — Posisi (x, y) & skala window avatar terakhir (ditulis ke .env oleh

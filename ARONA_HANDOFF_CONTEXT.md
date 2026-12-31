@@ -1,7 +1,7 @@
 # ARONA AI COMPANION — HANDOFF CONTEXT (untuk chat baru)
 
 > Dokumen ini + `.zip` proyek = semua yang dibutuhkan chat baru. Baca bagian 0–3 dulu; sisanya referensi.
-> Terakhir diperbarui: setelah milestone **v4.11.0** (mode perkenalan / curiosity onboarding saat memori kosong & setelah wipe; sebelumnya v4.10.0 (slider ukuran avatar di Settings + tombol Delete all memories dengan cadangan; sebelumnya v4.9.0 window avatar bisa diubah ukuran & diingat posisinya, v4.8.0 Avatar sebagai window terpisah, v4.7.0 Built-In 2D PNG Avatar Panel & Expression Alignment, v4.6.0 Documentation Sync & Read-File Line Range QoL). Bahasa komunikasi dengan user: **Bahasa Indonesia santai**.
+> Terakhir diperbarui: setelah milestone **v4.12.0** (mode persona jahil non-seksual + ekspresi `naughty`; sebelumnya v4.11.0 mode perkenalan / curiosity onboarding saat memori kosong & setelah wipe; sebelumnya v4.10.0 (slider ukuran avatar di Settings + tombol Delete all memories dengan cadangan; sebelumnya v4.9.0 window avatar bisa diubah ukuran & diingat posisinya, v4.8.0 Avatar sebagai window terpisah, v4.7.0 Built-In 2D PNG Avatar Panel & Expression Alignment, v4.6.0 Documentation Sync & Read-File Line Range QoL). Bahasa komunikasi dengan user: **Bahasa Indonesia santai**.
 
 ---
 
@@ -92,6 +92,7 @@ Entry point GUI: `main_gui.py`. Chat CLI: `main.py`.
 | `ARONA_SPEECH_ENABLED` | suara nyala/mati (tombol 🔊/🔇 menulis ke sini) |
 | `ARONA_INITIATIVE_ENABLED` | pesan inisiatif Arona (tombol di GUI) |
 | `ARONA_CROSS_SESSION_ENABLED` | ringkasan episode antar-sesi (v4.1) |
+| `ARONA_PLAYFUL_MODE_ENABLED` | mode persona jahil/teasing NON-seksual (v4.12; default mati; toggle Settings menulis ke sini & berlaku langsung) |
 | `ARONA_AVATAR_PANEL_ENABLED` | avatar PNG bawaan (v4.7 panel; v4.8 window terpisah; default nyala; toggle di Settings menulis ke sini) |
 | `ARONA_AVATAR_WINDOW_X` / `ARONA_AVATAR_WINDOW_Y` | posisi terakhir window avatar (v4.9; ditulis otomatis, debounced; kosong/rusak = pojok kanan-bawah; dijepit ke layar aktif saat dimuat) |
 | `ARONA_AVATAR_WINDOW_SCALE` | skala terakhir window avatar (v4.9; 0.50–2.00, default 1.0 = 300×440; di luar batas dijepit) |
@@ -121,6 +122,7 @@ v0.x–v2.x: fondasi (memory, voice, avatar, behavior, vision, routine, initiati
 | v4.4 (+4.4.1) | **Inspeksi workspace baca-saja**: `read_file`, `list_dir`; workspace containment (`resolve()` + `is_relative_to`), blocklist sensitif/biner, batas `AUTOMATION_READ_FILE_MAX_CHARS`=2400, `neutralize_action_markup`; v4.4.1 `cut_forged_note` membuang "[Catatan sistem" palsu buatan model |
 | v4.5 | **Voice streaming & Live2D sync**: `VoiceManager.stop_recording_and_stream`, `VoiceStreamWorker`, bubble progresif dari suara, `ActionConfirmCard` untuk permintaan via suara, TTS sekali pada teks bersih; avatar model-agnostic (dedup ekspresi, hotkey hilang/VTS offline tanpa spam log, reset mulut ke 0.0, `stop_lipsync`) |
 | v4.6 (4.6.0) | Rentang baris `read_file` (`start_line`/`end_line`) + sinkronisasi dokumentasi ini dan `README.md` |
+| v4.12 (4.12.0) | **Mode persona jahil** (opt-in, default mati): `Companion.is_playful_mode_enabled()/set_playful_mode_enabled(bool)`; `_build_contents()` (chat normal saja, TIDAK PERNAH autonomous) menyuntik `prompts/playful_rules.txt` via `ai.personality.load_playful_rules()` SEBELUM riwayat (pesan Teacher tetap Content user terakhir; berkas hilang → ""). Isi = jahil/meledek manis, **tanpa seksual/vulgar** (kata "flirtatious" dari spec sengaja tidak diterapkan). `Expression.NAUGHTY` + `resolve_expression(..., playful_mode=False)`: hanya saat mode nyala, happy/excited/embarrassed→naughty, atau netral + isyarat tawa iseng (hehe/fufu/ciee/😏); sad/angry/worried/sleepy/thinking tidak ditimpa. Sprite `naughty_closed/open.png` opsional (fallback `neutral_*`). Settings: checkbox → `SettingsService.save_playful_mode_enabled` → sinyal `playful_mode_toggled` → `MainWindow._on_playful_mode_toggled`. AutomationPolicy/ActionConfirmCard tak berubah. |
 | v4.11 (4.11.0) | **Curiosity onboarding**: `Companion.is_onboarding_active()` = `MemoryManager.count_active_memories() == 0` (baris status internal `__ARONA_*` yang ikut tersimpan di tabel `memories` TIDAK dihitung — tanpa pengecualian itu onboarding lulus sendiri setelah giliran pertama; gagal baca → False). Selama aktif: `_build_contents()` (chat normal saja; TIDAK PERNAH autonomous) menyuntik `prompts/onboarding_rules.txt` via `ai.personality.load_onboarding_rules()` (maks 1-2 pertanyaan ringan: panggilan, umur, hobi) dan `current_behavior_state()` mengembalikan SALINAN dengan mood `curious` bila mood netral (→ avatar `thinking`; state mesin tak diubah). Lulus otomatis saat satu fakta tersimpan (tanpa flag/tabel). Setelah *Delete all memories…* sukses: `MainWindow._reset_chat_after_memory_wipe()` = batalkan kartu aksi + `Companion.clear_history()` (tidak menghidupkan riwayat lama jadi episode: watermark sudah disetel `clear_memories`) + bersihkan bubble + segarkan ekspresi. Ekspresi awal saat start juga disegarkan (`_refresh_avatar_expression`). Satu jalur untuk Local & Gemini. |
 | v4.10 (4.10.0) | Settings: slider *Avatar size* 50–200 % (langkah 5, dua arah dengan roda/pojok/preset lewat sinyal `AvatarWindow.scale_changed`), dan tombol **Delete all memories…** → `SettingsPage.clear_memory_requested` → `MainWindow._on_clear_memory_requested`: dialog wajib ketik `HAPUS` → `MemoryAdminService.backup_and_clear()` (`ui/memory_admin_service.py`; cadangan DULU lewat `Companion.backup_memories` → `MemoryManager.backup_to` ke `database/backups/memory_backup_<stempel>.db`; bila cadangan gagal TIDAK ada yang dihapus) → `Companion.clear_memories()` (tabel `memories` + `session_episodes`) → halaman Memory `refresh()`. `MemoryService` & `ui/memory.py` TETAP read-only (dijaga tes v4.3 T06 + v4.10 T07). Tes v4.7: `dispose()` menunggu QThread (rapikan pesan penutupan). |
 | v4.9 (4.9.0) | Window avatar **bisa diubah ukuran** (rasio `300:440` terkunci, skala 0.50–2.00) lewat roda mouse, tarik pojok kanan-bawah (penanda hanya muncul saat hover), dan menu klik-kanan (`Kecil (75%)`/`Normal (100%)`/`Besar (135%)`/`Reset posisi & ukuran`); posisi + skala disimpan ke `.env` (debounced 350 ms, di-flush saat `shutdown()`) dan posisi dijepit ke layar aktif saat dimuat. Helper murni di `avatar/window_geometry.py` |
@@ -147,7 +149,7 @@ v0.x–v2.x: fondasi (memory, voice, avatar, behavior, vision, routine, initiati
 
 **VTube Studio (model-agnostic):** `avatar/vtube.py` (`trigger_hotkey` mengembalikan `False` pada `APIError`; timeout `VTUBE_REQUEST_TIMEOUT_SECONDS`), `avatar/avatar_manager.py` (dedup ekspresi berurutan, cache hotkey yang tak ada di model, deteksi putus + sambung ulang, log VTS offline INFO sekali lalu DEBUG), `avatar/lipsync.py` (`stop()`, animasi baru menggantikan yang lama, mulut selalu berakhir 0.0). Mulut memakai parameter standar `MouthOpen` (`config/vtube_model_config.json`).
 
-**Panel avatar PNG (v4.7):** sprite milik Teacher di `assets/avatar/` (`<ekspresi>_closed.png`/`_open.png`; ekspresi = 9 nilai `Expression`; `icon-arona.jpg`/`icon-user.jpg` di folder yang sama adalah ikon chat, bukan sprite). `resolve_expression()` (di `avatar/expression.py`, murni): halo non-netral di balasan → emosi sesaat → energi ≤ 20 (`AVATAR_ENERGY_SLEEPY_MAX`) = sleepy → mood (sleepy/lonely→worried/curious,focused→thinking) → neutral. Saat menunggu balasan panel memakai `thinking`. Panel tidak bergantung pada status VTube Studio.
+**Panel avatar PNG (v4.7):** sprite milik Teacher di `assets/avatar/` (`<ekspresi>_closed.png`/`_open.png`; ekspresi = 10 nilai `Expression`, termasuk `naughty` sejak v4.12 (hanya muncul saat mode jahil nyala); `icon-arona.jpg`/`icon-user.jpg` di folder yang sama adalah ikon chat, bukan sprite). `resolve_expression()` (di `avatar/expression.py`, murni): halo non-netral di balasan → emosi sesaat → energi ≤ 20 (`AVATAR_ENERGY_SLEEPY_MAX`) = sleepy → mood (sleepy/lonely→worried/curious,focused→thinking) → neutral. Saat menunggu balasan panel memakai `thinking`. Panel tidak bergantung pada status VTube Studio.
 
 **Window avatar terpisah (v4.8):** `ui/avatar_window.py` membungkus `AvatarPanel`: window top-level tanpa bingkai, latar transparan, selalu di atas (`Qt.Tool | Frameless | StaysOnTop | DoesNotAcceptFocus`), tak memencuri fokus, tak mengakhiri aplikasi saat ditutup (`WA_QuitOnClose=False`). Tampil hanya bila jendela utama sudah tampil DAN panel aktif (menyala + ada PNG valid). Drag kiri = geser; klik kanan = "Sembunyikan" (sama dengan mematikan toggle Settings). Posisi awal pojok kanan-bawah layar (`AVATAR_WINDOW_*` di constants); posisi awal bisa dipulihkan dari `.env` sejak v4.9. Kolom avatar tertanam di halaman Chat v4.7 dihapus. Transparansi nyata butuh PNG ber-alpha (JPEG/PNG berlatar solid tampil sebagai kotak).
 
@@ -164,6 +166,7 @@ Jalankan dari root proyek: `python3 <nama>.py` (GUI: `QT_QPA_PLATFORM=offscreen`
 | `test_v4_9_avatar_window_resize_persist.py` | 105 | 0 |
 | `test_v4_10_settings_size_memory_clear.py` | 58 | 0 |
 | `test_v4_11_curiosity_onboarding.py` | 61 | 0 |
+| `test_v4_12_playful_persona_naughty_expression.py` | 65 | 0 |
 | `test_v4_8_avatar_window.py` | 52 | 0 |
 | `test_v4_7_avatar_panel.py` | 127 | 0 |
 | `test_v4_6_qol_docs_sync.py` | 141 | 0 |
@@ -193,6 +196,7 @@ Catatan: `test_v4_0_streaming_presence.py` pada salinan DB mentah dari zip bisa 
 
 ## 8. Belum selesai / terbuka
 
+- **v4.12 uji manual `main_gui.py` (nyalakan toggle di Settings → balasan lebih iseng tanpa restart; matikan → normal lagi; avatar `naughty` muncul bila PNG ada; restart → pilihan toggle diingat): NOT YET VERIFIED** sampai Teacher melapor.
 - **v4.11 uji manual `main_gui.py` (Scenario A: wipe → chat bersih, avatar thinking, sapaan + 1-2 pertanyaan; Scenario B: jawab nama/umur → diingat, onboarding berhenti): NOT YET VERIFIED** sampai Teacher melapor.
 - **v4.10 uji manual `main_gui.py` (slider ukuran dua arah; Delete all memories: konfirmasi HAPUS, cadangan terbentuk, halaman Memory kosong; plus v4.4 skenario C `ARONA_ALLOWED_WORKSPACES` yang belum pernah dicoba): NOT YET VERIFIED** sampai Teacher melapor.
 - **v4.9 uji manual `main_gui.py` (resize roda/pojok/preset, posisi & skala bertahan): dilaporkan Teacher sangat memuaskan, belum diverifikasi Claude.**
@@ -213,7 +217,8 @@ Catatan: `test_v4_0_streaming_presence.py` pada salinan DB mentah dari zip bisa 
 Jalankan di root proyek; semua harus lolos:
 
 ```bash
-grep -n '^VERSION = "4.11.0"' config/constants.py          # v4.11
+grep -n '^VERSION = "4.12.0"' config/constants.py          # v4.12
+grep -c "def load_playful_rules" ai/personality.py             # 1 (v4.12)
 grep -c "def is_onboarding_active" ai/companion.py            # 1 (v4.11)
 grep -c "def count_active_memories" database/memory_manager.py # 1 (v4.11)
 grep -c "def clamp_window_position" avatar/window_geometry.py # 1 (v4.9)
@@ -237,6 +242,7 @@ test -f test_v4_8_avatar_window.py && echo "tes v4.8 ada"
 test -f test_v4_9_avatar_window_resize_persist.py && echo "tes v4.9 ada"
 test -f test_v4_10_settings_size_memory_clear.py && echo "tes v4.10 ada"
 test -f test_v4_11_curiosity_onboarding.py && echo "tes v4.11 ada"
+test -f test_v4_12_playful_persona_naughty_expression.py && echo "tes v4.12 ada"
 test -f prompts/onboarding_rules.txt && echo "onboarding_rules.txt ada"
 ```
 
