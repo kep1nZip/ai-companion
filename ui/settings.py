@@ -76,6 +76,7 @@ class SettingsPage(QWidget):
     # dengan Signal lain: SettingsPage tidak menyentuh panel, hanya MEMINTA MainWindow.
     avatar_panel_toggled = Signal(bool)
     playful_mode_toggled = Signal(bool)   # v4.12: MainWindow yang menerapkan ke Companion/avatar
+    nsfw_mode_toggled = Signal(bool)      # v4.12+: mode dewasa NSFW 18+ berlaku langsung
     # v4.10: slider ukuran avatar (skala 0.50-2.00) & tombol hapus-semua-memori hanya
     # MEMINTA MainWindow (pola sama); SettingsPage tidak menyentuh window/Companion.
     avatar_scale_requested = Signal(float)
@@ -234,6 +235,11 @@ class SettingsPage(QWidget):
         self._playful_mode_checkbox.toggled.connect(self._on_playful_mode_checkbox)
         layout.addWidget(self._playful_mode_checkbox)
 
+        self._nsfw_mode_checkbox = QCheckBox("Enable NSFW 18+ / uninhibited adult mode")
+        self._nsfw_mode_checkbox.setToolTip("Mode dewasa 18+ (flirtatious, sensual, & tanpa sensor moral). Mengesampingkan batas non-seksual mode jahil. Arahan bisa diedit di prompts/nsfw_rules.txt.")
+        self._nsfw_mode_checkbox.toggled.connect(self._on_nsfw_mode_checkbox)
+        layout.addWidget(self._nsfw_mode_checkbox)
+
         # v4.10: ukuran window avatar (sinkron dua arah dengan roda/pojok/menu klik-kanan).
         size_row = QHBoxLayout()
         self._avatar_size_label = QLabel("Avatar size: 100%")
@@ -322,6 +328,13 @@ class SettingsPage(QWidget):
             logger.warning("Settings GUI: simpan toggle mode jahil gagal: {}", e)
         self.playful_mode_toggled.emit(bool(checked))
 
+    def _on_nsfw_mode_checkbox(self, checked: bool) -> None:
+        try:
+            self._service.save_nsfw_mode_enabled(checked)
+        except Exception as e:  # noqa: BLE001 — toggle tetap berlaku di sesi ini
+            logger.warning("Settings GUI: simpan toggle mode NSFW gagal: {}", e)
+        self.nsfw_mode_toggled.emit(bool(checked))
+
     def _on_avatar_panel_checkbox(self, checked: bool) -> None:
         try:
             self._service.save_avatar_panel_enabled(checked)
@@ -351,6 +364,9 @@ class SettingsPage(QWidget):
         self._playful_mode_checkbox.blockSignals(True)
         self._playful_mode_checkbox.setChecked(bool(getattr(self._service, "playful_mode_enabled", False)))
         self._playful_mode_checkbox.blockSignals(False)
+        self._nsfw_mode_checkbox.blockSignals(True)
+        self._nsfw_mode_checkbox.setChecked(bool(getattr(self._service, "nsfw_mode_enabled", False)))
+        self._nsfw_mode_checkbox.blockSignals(False)
         self._avatar_panel_checkbox.blockSignals(True)
         self._avatar_panel_checkbox.setChecked(bool(getattr(self._service, "avatar_panel_enabled", True)))
         self._avatar_panel_checkbox.blockSignals(False)

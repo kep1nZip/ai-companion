@@ -28,6 +28,7 @@ ONBOARDING_RULES_FILE = "onboarding_rules.txt"
 # v4.12 — overlay persona jahil (opt-in lewat Settings). Sama: SENGAJA bukan bagian `_FILES`,
 # disuntik per giliran chat normal oleh Companion saja (tak pernah autonomous), dimuat eksplisit.
 PLAYFUL_RULES_FILE = "playful_rules.txt"
+NSFW_RULES_FILE = "nsfw_rules.txt"
 
 
 class PromptLoadError(Exception):
@@ -68,6 +69,14 @@ def load_playful_rules() -> str:
     Isinya bisa diedit Teacher sebagai teks biasa. Pola sama dengan load_onboarding_rules()."""
     try:
         return (PROMPTS_DIR / PLAYFUL_RULES_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def load_nsfw_rules() -> str:
+    """v4.12+ — overlay persona dewasa NSFW 18+. File hilang/kosong -> "" (tanpa crash)."""
+    try:
+        return (PROMPTS_DIR / NSFW_RULES_FILE).read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 

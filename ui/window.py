@@ -197,6 +197,7 @@ class MainWindow(QMainWindow):
         self._settings_page.open_developer_dashboard_requested.connect(self._handle_open_developer_dashboard)
         self._settings_page.avatar_panel_toggled.connect(self._on_avatar_panel_toggled)  # v4.7
         self._settings_page.playful_mode_toggled.connect(self._on_playful_mode_toggled)  # v4.12
+        self._settings_page.nsfw_mode_toggled.connect(self._on_nsfw_mode_toggled)  # v4.12+ NSFW 18+
         # v4.10: slider ukuran <-> window avatar (dua arah) & hapus-semua-memori (jalur admin terpisah).
         self._settings_page.avatar_scale_requested.connect(self._avatar_window.set_scale)
         self._avatar_window.scale_changed.connect(self._settings_page.set_avatar_scale_display)
@@ -360,6 +361,7 @@ class MainWindow(QMainWindow):
                 energy,
                 AVATAR_ENERGY_SLEEPY_MAX,
                 playful_mode=self._playful_mode_active(),
+                nsfw_enabled=self._nsfw_mode_active(),
             )
             self._avatar_panel.set_expression(expression)
         except Exception as e:  # noqa: BLE001
@@ -430,6 +432,19 @@ class MainWindow(QMainWindow):
         self._companion.set_playful_mode_enabled(bool(enabled))
         self._refresh_avatar_expression()
         self.statusBar().showMessage("Mode jahil: " + ("nyala" if enabled else "mati"), 3000)
+
+    def _nsfw_mode_active(self) -> bool:
+        """v4.12+ — True hanya bila Companion melaporkan True (bukan sekadar truthy)."""
+        try:
+            return self._companion.is_nsfw_enabled() is True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _on_nsfw_mode_toggled(self, enabled: bool) -> None:
+        """v4.12+ — langsung berlaku tanpa restart: Companion (giliran berikutnya) + ekspresi avatar."""
+        self._companion.set_nsfw_enabled(bool(enabled))
+        self._refresh_avatar_expression()
+        self.statusBar().showMessage("Mode NSFW 18+: " + ("nyala" if enabled else "mati"), 3000)
 
     def _on_avatar_panel_toggled(self, enabled: bool) -> None:
         self._avatar_panel.set_enabled(enabled)

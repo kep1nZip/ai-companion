@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from google.genai import types
 
-from ai.personality import load_prompts, load_automation_rules, load_onboarding_rules, load_playful_rules
+from ai.personality import load_prompts, load_automation_rules, load_onboarding_rules, load_playful_rules, load_nsfw_rules
 from ai.prompt_builder import build_system_prompt
 from ai.providers.base import LanguageModelProvider, ProviderError, ProviderRateLimitError, ProviderResponseError
 from ai.providers.gemini_provider import GeminiProvider
@@ -60,7 +60,7 @@ from behavior.mood import Mood
 from dataclasses import replace as _dc_replace
 from vision.vision import Vision
 from vision.vision_context import VisionContext
-from config.settings import GEMINI_API_KEY, CONVERSATION_HISTORY_MAX_MESSAGES, CROSS_SESSION_ENABLED, AUTOMATION_ENABLED, PLAYFUL_MODE_ENABLED
+from config.settings import GEMINI_API_KEY, CONVERSATION_HISTORY_MAX_MESSAGES, CROSS_SESSION_ENABLED, AUTOMATION_ENABLED, PLAYFUL_MODE_ENABLED, NSFW_MODE_ENABLED
 from automation import (
     ActionExecutionResult,
     ActionExecutor,
@@ -241,7 +241,8 @@ class Companion:
 
     # v4.2 — default tingkat-kelas (harness `Companion.__new__`); __init__ menimpa.
     _automation_enabled: bool = AUTOMATION_ENABLED
-    _playful_mode_enabled: bool = PLAYFUL_MODE_ENABLED   # v4.12 — default MATI; bisa diubah live dari Settings
+    _playful_mode_enabled: bool = False                  # v4.12 — default kelas False (hermetik); __init__ memuat .env
+    _nsfw_mode_enabled: bool = False                     # v4.12+ — default kelas False (hermetik)
     _automation_policy: Optional[AutomationPolicy] = None
     _automation_executor: Optional[ActionExecutor] = None
     _automation_rules_cache: Optional[str] = None
@@ -366,6 +367,8 @@ class Companion:
         # v4.2 — Safe Desktop Automation. None -> ikuti ARONA_AUTOMATION_ENABLED
         # (CLI main.py mengirim False: tidak ada GUI untuk konfirmasi).
         self._automation_enabled = AUTOMATION_ENABLED if enable_automation is None else bool(enable_automation)
+        self._playful_mode_enabled = bool(PLAYFUL_MODE_ENABLED)
+        self._nsfw_mode_enabled = bool(NSFW_MODE_ENABLED)
         self._issued_actions = {}
         self._turn_outcome = None
         # v2.1 — Async Memory Extraction: MemoryExtractor & MemoryManager
@@ -1436,6 +1439,13 @@ class Companion:
         """v4.12 — berlaku mulai giliran chat berikutnya (tanpa restart, tanpa membangun ulang provider)."""
         self._playful_mode_enabled = bool(enabled)
 
+    def is_nsfw_enabled(self) -> bool:
+        return bool(getattr(self, "_nsfw_mode_enabled", False))
+
+    def set_nsfw_enabled(self, enabled: bool) -> None:
+        """v4.12+ — mode dewasa NSFW 18+ berlaku mulai giliran chat berikutnya (tanpa restart)."""
+        self._nsfw_mode_enabled = bool(enabled)
+
     # ---------- Onboarding (v4.11) ----------
 
     def is_onboarding_active(self) -> bool:
@@ -1862,7 +1872,11 @@ class Companion:
         # v4.12 — overlay persona jahil: HANYA chat normal (method ini; TIDAK PERNAH autonomous),
         # hanya saat toggle Settings aktif, SEBELUM riwayat (pesan Teacher tetap Content terakhir).
         # Tidak melonggarkan AutomationPolicy/ActionConfirmCard (aturan aksi tetap disuntik terpisah).
-        if self.is_playful_mode_enabled():
+        if self.is_nsfw_enabled():
+            nsfw_text = load_nsfw_rules()
+            if nsfw_text:
+                contents.append(types.Content(role="user", parts=[types.Part(text=nsfw_text)]))
+        elif self.is_playful_mode_enabled():
             playful_text = load_playful_rules()
             if playful_text:
                 contents.append(types.Content(role="user", parts=[types.Part(text=playful_text)]))

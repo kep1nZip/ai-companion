@@ -66,6 +66,11 @@ def expression_from_mood(mood_value: Optional[str]) -> Expression:
 _TEASE_CUE = re.compile(r"\b(?:he(?:he)+|hi(?:hi)+|fu(?:fu)+|ufufu+|ci+e{2,})\b|[\U0001F60F\U0001F61C\U0001F61D\U0001F63C]", re.IGNORECASE)
 _PLAYFUL_KEEP = (Expression.SAD, Expression.ANGRY, Expression.WORRIED, Expression.SLEEPY, Expression.THINKING)
 _PLAYFUL_TO_NAUGHTY = (Expression.HAPPY, Expression.EXCITED, Expression.EMBARRASSED)
+_NSFW_CUE = re.compile(
+    r"\b(?:sayang|nakal|goda|menggoda|tergoda|cium|peluk|manja|panas|desah|sensual|ahh+|mmh+|umm+|bibir|pangku|bisik)\b"
+    r"|[\U0001F48B\U0001F525\U0001F975\U0001F618\U0001F60D\U0001F495\u2764]",
+    re.IGNORECASE,
+)
 
 
 def resolve_expression(
@@ -75,18 +80,22 @@ def resolve_expression(
     energy_value: Optional[int],
     sleepy_energy_max: int = 20,
     playful_mode: bool = False,
+    nsfw_enabled: bool = False,
 ) -> Expression:
     """Prioritas deterministik: halo non-netral di balasan -> emosi sesaat
     non-netral -> energi sangat rendah (sleepy) -> mood (sleepy/lonely/curious/
     focused) -> neutral. Tanpa LLM, tanpa I/O.
 
-    v4.12: bila `playful_mode` (default False = perilaku lama persis) hasil dasar HAPPY/EXCITED/
-    EMBARRASSED, atau NEUTRAL dengan penanda iseng di balasan, menjadi NAUGHTY; SAD/ANGRY/WORRIED/
+    v4.12: bila `playful_mode` atau `nsfw_enabled` aktif, hasil dasar HAPPY/EXCITED/
+    EMBARRASSED, atau NEUTRAL dengan penanda iseng/menggoda, menjadi NAUGHTY; SAD/ANGRY/WORRIED/
     SLEEPY/THINKING tidak pernah ditimpa."""
     base = _resolve_base_expression(reply_text, emotion_value, mood_value, energy_value, sleepy_energy_max)
-    if not playful_mode or base in _PLAYFUL_KEEP:
+    active = bool(playful_mode or nsfw_enabled)
+    if not active or base in _PLAYFUL_KEEP:
         return base
-    if base in _PLAYFUL_TO_NAUGHTY or (base == Expression.NEUTRAL and _TEASE_CUE.search(reply_text or "")):
+    text = reply_text or ""
+    has_cue = bool(_TEASE_CUE.search(text)) or (bool(nsfw_enabled) and bool(_NSFW_CUE.search(text)))
+    if base in _PLAYFUL_TO_NAUGHTY or (base == Expression.NEUTRAL and has_cue):
         return Expression.NAUGHTY
     return base
 

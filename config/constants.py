@@ -170,6 +170,7 @@ IDLE_BREATHING_AMPLITUDE = 0.5
 # Teacher: assets/avatar/<ekspresi>_closed.png & <ekspresi>_open.png.
 AVATAR_PANEL_ENABLED_DEFAULT = True
 PLAYFUL_MODE_ENABLED_DEFAULT = False   # v4.12 — mode persona jahil (opt-in, default MATI)
+NSFW_MODE_ENABLED_DEFAULT = False      # v4.12+ — mode persona dewasa NSFW 18+ (opt-in, default MATI)
 AVATAR_ASSETS_DIR = "assets/avatar"
 AVATAR_MOUTH_OPEN_THRESHOLD = 0.25   # nilai MouthOpen >= ini -> sprite *_open
 AVATAR_IDLE_INTERVAL_MS = 60         # interval QTimer gerak idle panel

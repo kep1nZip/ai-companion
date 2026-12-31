@@ -6,7 +6,7 @@ from pathlib import Path
 from dotenv import find_dotenv, set_key
 
 from config import constants
-from config.settings import GEMINI_API_KEY, AI_PROVIDER, LOCAL_PROVIDER_MODEL_NAME, MEMORY_PROVIDER, VISION_PROVIDER, AVATAR_PANEL_ENABLED, PLAYFUL_MODE_ENABLED
+from config.settings import GEMINI_API_KEY, AI_PROVIDER, LOCAL_PROVIDER_MODEL_NAME, MEMORY_PROVIDER, VISION_PROVIDER, AVATAR_PANEL_ENABLED, PLAYFUL_MODE_ENABLED, NSFW_MODE_ENABLED
 from config.logger import logger
 
 
@@ -66,10 +66,15 @@ class SettingsService:
         # .env hanya supaya pilihan diingat saat aplikasi dibuka lagi.
         self._avatar_panel_enabled: bool = bool(AVATAR_PANEL_ENABLED)
         self._playful_mode_enabled: bool = bool(PLAYFUL_MODE_ENABLED)  # v4.12
+        self._nsfw_mode_enabled: bool = bool(NSFW_MODE_ENABLED)  # v4.12+ NSFW 18+
 
     @property
     def playful_mode_enabled(self) -> bool:
         return self._playful_mode_enabled
+
+    @property
+    def nsfw_mode_enabled(self) -> bool:
+        return self._nsfw_mode_enabled
 
     @property
     def avatar_panel_enabled(self) -> bool:
@@ -237,6 +242,11 @@ class SettingsService:
         sesi berjalan (state sesi diperbarui dulu); .env supaya diingat setelah restart."""
         self._playful_mode_enabled = bool(enabled)
         self._write_env_key("ARONA_PLAYFUL_MODE_ENABLED", "true" if enabled else "false")
+
+    def save_nsfw_mode_enabled(self, enabled: bool) -> None:
+        """v4.12+ — Simpan toggle mode NSFW 18+ ke .env yang sama (ARONA_NSFW_ENABLED)."""
+        self._nsfw_mode_enabled = bool(enabled)
+        self._write_env_key("ARONA_NSFW_ENABLED", "true" if enabled else "false")
 
     def save_avatar_panel_enabled(self, enabled: bool) -> None:
         """v4.7 — Simpan pilihan panel avatar PNG (toggle di Settings) ke .env
