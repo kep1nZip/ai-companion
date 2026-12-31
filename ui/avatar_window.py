@@ -48,7 +48,7 @@ class AvatarWindow(QWidget):
     """Window Arona TERPISAH dari jendela utama (v4.8): tanpa bingkai, latar
     transparan, selalu di atas. Isinya `AvatarPanel` (v4.7) yang tetap satu-satunya
     perender sprite. Window hanya tampil bila: jendela utama sudah tampil DAN panel
-    aktif (menyala + ada PNG valid). Tidak memencuri fokus dari kotak ketik.
+    aktif (menyala + ada PNG valid). Tidak mencuri fokus dari kotak ketik.
 
     v4.9: ukuran bisa diubah dengan rasio 300:440 TERKUNCI (skala 0.50-2.00) lewat
     roda mouse, tarik pojok kanan-bawah (penanda hanya tampil saat hover), dan menu
@@ -73,6 +73,7 @@ class AvatarWindow(QWidget):
         )
         self.setObjectName("avatarWindow")
         self.setWindowTitle("Arona Avatar")
+        self.setMouseTracking(True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WA_QuitOnClose, False)   # menutup window ini tak mengakhiri aplikasi
@@ -289,6 +290,16 @@ class AvatarWindow(QWidget):
         elif not want and self.isVisible():
             self.hide()
 
+    def _forward_hover_pointer(self, event: QMouseEvent) -> None:
+        if not hasattr(event, "position"):
+            return
+        w = max(1.0, float(self.width()))
+        h = max(1.0, float(self.height()))
+        pos = event.position()
+        nx = (float(pos.x()) / w) * 2.0 - 1.0
+        ny = (float(pos.y()) / h) * 2.0 - 1.0
+        self._panel.set_pointer_normalized(nx, ny)
+
     # ---------- event ----------
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -299,6 +310,7 @@ class AvatarWindow(QWidget):
         self._hovered = False
         self._leave_pending = False
         self._grip.hide()
+        self._panel.set_pointer_normalized(0.0, 0.0)
         super().hideEvent(event)
 
     def enterEvent(self, event) -> None:  # noqa: N802
@@ -314,6 +326,7 @@ class AvatarWindow(QWidget):
         else:
             self._hovered = False
             self._grip.hide()
+            self._panel.set_pointer_normalized(0.0, 0.0)
         super().leaveEvent(event)
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
@@ -347,6 +360,7 @@ class AvatarWindow(QWidget):
             self.move(event.globalPosition().toPoint() - self._drag_offset)
             event.accept()
         else:
+            self._forward_hover_pointer(event)
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
@@ -359,6 +373,7 @@ class AvatarWindow(QWidget):
             self._leave_pending = False
             self._hovered = False
             self._grip.hide()
+            self._panel.set_pointer_normalized(0.0, 0.0)
         super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802
