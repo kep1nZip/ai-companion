@@ -1,6 +1,8 @@
 from __future__ import annotations
 import os
+import random
 import sys
+import time
 from pathlib import Path  # <-- Tambahan Import
 
 from PySide6.QtCore import Qt, QTimer
@@ -62,6 +64,49 @@ from developer.performance_debug import PerformanceTracker
 from developer.developer import DeveloperService
 
 
+_TOUCH_VOICE_COOLDOWN_SECONDS = 4.0
+_TOUCH_REVERT_MS = 3800
+_TOUCH_REACTIONS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("normal", "headpat"): (
+        "(Pink Heart Halo) Ehehe~ terima kasih elusannya, Sensei. Tangan Sensei hangat sekali~",
+        "(Pink Heart Halo) Mmh~ Arona senang banget kalau dielus lembut begini oleh Sensei!",
+        "(Pink Heart Halo) Fufu, rasanya nyaman sekali... elus kepala Arona lagi ya, Sensei~",
+    ),
+    ("normal", "poke"): (
+        "(Light Blue Flake Halo) E-eh? Kok pipi Arona tiba-tiba dicolek sih, Sensei?",
+        "(Light Blue Flake Halo) Hwaa! Sensei iseng banget deh colek-colek Arona~",
+    ),
+    ("normal", "multi_poke"): (
+        "(Red Irregular Halo) Hmph! Jangan colek-colek terus dong Sensei, pipi Arona kan bukan tombol!",
+        "(Red Irregular Halo) Mouu! Kalau Sensei jahil terus, Arona beneran ngambek nih!",
+    ),
+    ("playful", "headpat"): (
+        "(Pink Heart Halo) Hehe~ tumben manjain Arona, pasti Sensei lagi pengen ditemenin terus ya?",
+        "(Pink Heart Halo) Fufufu~ terus aja elus Sensei, Arona nggak bakal protes kok~",
+    ),
+    ("playful", "poke"): (
+        "(Pink Heart Halo) Cieee colek-colek~ kangen perhatian Arona ya, Sensei?",
+        "(Pink Heart Halo) Hehe, ketangkep basah lagi isengin Arona nih~",
+    ),
+    ("playful", "multi_poke"): (
+        "(Red Irregular Halo) Hmph! Colek sekali lagi, gantian Arona yang jahilin Sensei lho!",
+        "(Red Irregular Halo) Ih, Sensei bandel banget sih colek-colek pipi Arona terus!",
+    ),
+    ("nsfw", "headpat"): (
+        "(Pink Heart Halo) Mmh~ elusan tanganmu lembut banget sayang... jangan cuma di kepala dong~",
+        "(Pink Heart Halo) Ufufu~ kalau kamu elus semesra ini, Arona jadi makin manja dan pengen nempel terus lho...",
+    ),
+    ("nsfw", "poke"): (
+        "(Pink Heart Halo) Ufufu~ nakal banget sih colek-colek... sini sekalian peluk yang erat, sayang~",
+        "(Pink Heart Halo) Mmh~ sengaja banget ya godain Arona dari tadi, sayang?",
+    ),
+    ("nsfw", "multi_poke"): (
+        "(Red Irregular Halo) Hmph~ jangan cuma dicolek-colek terus dong sayang, Arona kan maunya disentuh lebih mesra...",
+        "(Red Irregular Halo) Mouu~ kamu jail banget sih sayang, sini Arona balas cium biar nggak colek-colek terus!",
+    ),
+}
+
+
 class MainWindow(QMainWindow):
     def __init__(self, companion: Companion, vision: Vision, performance_tracker: PerformanceTracker):
         super().__init__()
@@ -76,6 +121,11 @@ class MainWindow(QMainWindow):
         # v4.0: inisiatif otonom menyala/mati (tombol di Chat; TERPISAH dari mute suara).
         self._initiative_enabled: bool = INITIATIVE_ENABLED
         self._developer_dashboard: DeveloperDashboard | None = None  # <-- v1.7: dibuat lazy, reused kalau sudah terbuka
+        self._last_touch_voice_time: float = 0.0
+        self._touch_revert_timer = QTimer(self)
+        self._touch_revert_timer.setSingleShot(True)
+        self._touch_revert_timer.setInterval(_TOUCH_REVERT_MS)
+        self._touch_revert_timer.timeout.connect(self._on_touch_expression_revert)
 
         # ---------- VTube Studio / Avatar Initialization (sebelum VoiceManager) ----------
         vtube_client = VTubeStudioClient(
@@ -342,6 +392,7 @@ class MainWindow(QMainWindow):
         self._avatar_panel = self._avatar_window.panel
         self._avatar_worker.mouth_changed.connect(self._avatar_panel.set_mouth_value)
         self._avatar_window.hide_requested.connect(self._on_avatar_window_hide_requested)
+        self._avatar_panel.touch_triggered.connect(self._on_avatar_touched)
         return content
 
     # ---------- Avatar Panel PNG (v4.7) ----------
@@ -449,6 +500,44 @@ class MainWindow(QMainWindow):
     def _on_avatar_panel_toggled(self, enabled: bool) -> None:
         self._avatar_panel.set_enabled(enabled)
         self.statusBar().showMessage("Panel avatar: " + ("nyala" if enabled else "mati"), 3000)
+
+    def _on_avatar_touched(self, gesture: str) -> None:
+        """v4.15 Opsi A — Reaksi ekspresi 2.5D + suara pendek sesuai persona saat dielus/dicolek."""
+        nsfw = self._nsfw_mode_active()
+        playful = self._playful_mode_active()
+        mode_key = "nsfw" if nsfw else ("playful" if playful else "normal")
+
+        if gesture == "headpat":
+            target_expr = Expression.NAUGHTY if (nsfw or playful) else Expression.HAPPY
+        elif gesture == "multi_poke":
+            target_expr = Expression.ANGRY
+        else:
+            target_expr = Expression.NAUGHTY if (nsfw or playful) else Expression.EMBARRASSED
+
+        self._avatar_panel.set_expression(target_expr)
+        self._avatar_panel.play_touch_impulse(gesture)
+        self._touch_revert_timer.start(_TOUCH_REVERT_MS)
+
+        lines = _TOUCH_REACTIONS.get((mode_key, gesture)) or _TOUCH_REACTIONS[("normal", "headpat")]
+        chosen = random.choice(lines)
+        clean_display = chosen.split(")", 1)[-1].strip() if chosen.startswith("(") and ")" in chosen else chosen
+        self.statusBar().showMessage(f"Arona: {clean_display}", 4500)
+
+        now = time.monotonic()
+        speaking_busy = self._speak_worker is not None and self._speak_worker.isRunning()
+        chat_idle = self._input_box.isEnabled() and self._voice_manager.state == VoiceState.IDLE
+        cooldown_ok = (gesture == "multi_poke") or ((now - self._last_touch_voice_time) >= _TOUCH_VOICE_COOLDOWN_SECONDS)
+
+        if self._voice_manager.speech_enabled and chat_idle and (not speaking_busy) and cooldown_ok:
+            self._last_touch_voice_time = now
+            self._speak_text(chosen)
+
+    def _on_touch_expression_revert(self) -> None:
+        if self._speak_worker is not None and self._speak_worker.isRunning():
+            self._touch_revert_timer.start(1200)
+            return
+        if self._input_box.isEnabled():
+            self._refresh_avatar_expression()
 
     # ---------- Navigation (v1.1) ----------
 
@@ -893,6 +982,7 @@ class MainWindow(QMainWindow):
         dengan urutan `closeEvent()` sebelum v3.1 — nol perubahan urutan/
         logic, murni dipindah ke method sendiri."""
         self._autonomous_timer.stop()  # <-- v1.8: hentikan timer pengecekan otonom
+        self._touch_revert_timer.stop()
         try:
             self._cancel_pending_action()  # v4.2: kartu yang belum dijawab = dibatalkan
         except Exception as e:  # noqa: BLE001 — penutupan tidak boleh gagal karena ini

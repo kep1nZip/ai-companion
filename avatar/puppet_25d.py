@@ -1,4 +1,4 @@
-"""Pure-Python 2.5D puppet physics, expression choreography, and emote particles."""
+"""Pure-Python 2.5D puppet physics, expression choreography, touch impulses, and emote particles."""
 
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ CHOREOGRAPHY_MAP: Dict[str, ExpressionChoreography] = {
 
 @dataclass
 class EmoteParticle:
-    """Lightweight particle state rendered in head-local coordinates."""
+    """Lightweight particle state rendered in head-anchored coordinates."""
 
     kind: str  # "steam" | "sparkle" | "heart" | "zzz"
     x: float
@@ -111,7 +111,6 @@ class Puppet25DEngine:
         self._elapsed: float = 0.0
         self._mouth_level: float = 0.0
 
-        # Spring state
         self._x: float = 0.0
         self._vx: float = 0.0
         self._y: float = 0.0
@@ -123,17 +122,16 @@ class Puppet25DEngine:
         self._sy: float = 1.0
         self._vsy: float = 0.0
 
-        # Impulse & micro-motion timers
         self._shake_timer: float = 0.0
         self._shake_duration: float = 0.42
         self._shake_amp: float = 0.0
         self._shake_freq: float = 42.0
+        self._pat_sway_timer: float = 0.0
         self._hop_queue: int = 0
         self._hop_cooldown: float = 0.0
         self._huff_cooldown: float = 2.2
         self._ambient_spawn_timer: float = 0.3
 
-        # Normalized cursor tracking (-1.0 .. 1.0)
         self._target_mx: float = 0.0
         self._target_my: float = 0.0
         self._smooth_mx: float = 0.0
@@ -147,16 +145,13 @@ class Puppet25DEngine:
         return self._expression
 
     def set_mouth_level(self, level: float) -> None:
-        """Update normalized mouth openness (0.0 closed .. 1.0 fully open)."""
         self._mouth_level = max(0.0, min(1.0, float(level)))
 
     def set_pointer_normalized(self, nx: float, ny: float) -> None:
-        """Update cursor parallax target in normalized [-1.0, 1.0] range."""
         self._target_mx = max(-1.0, min(1.0, float(nx)))
         self._target_my = max(-1.0, min(1.0, float(ny)))
 
     def set_expression(self, expression: str, trigger_impulse: bool = True) -> None:
-        """Switch active expression and fire transition physics impulse if changed."""
         normalized = (expression or "neutral").strip().lower()
         if normalized not in CHOREOGRAPHY_MAP:
             normalized = "neutral"
@@ -207,12 +202,44 @@ class Puppet25DEngine:
             self._vy = -65.0
 
     def trigger_talk_bounce(self) -> None:
-        """Subtle upward micro-impulse when speech starts or mouth opens."""
         if abs(self._vy) < 45.0:
             self._vy -= 38.0
 
+    # ---------- V4.15 Interactive Touch Impulses ----------
+
+    def trigger_headpat(self) -> None:
+        """Cushioned pat squash + warm rhythmic head-sway + burst of hearts & sparkles."""
+        self._vy = 95.0
+        self._vsx = 0.28
+        self._vsy = -0.24
+        self._pat_sway_timer = 1.55
+        for _ in range(4):
+            self._spawn_heart(spread_x=(-54.0, 64.0))
+        for _ in range(2):
+            self._spawn_sparkle()
+
+    def trigger_poke(self) -> None:
+        """Startled sideways/upward bounce + cute micro-shake + sparkles."""
+        self._vy = -175.0
+        self._vx = random.choice((-95.0, 95.0))
+        self._vsx = -0.22
+        self._vsy = 0.26
+        self._trigger_shake(duration=0.28, amplitude=5.2)
+        for _ in range(2):
+            self._spawn_sparkle()
+
+    def trigger_multi_poke(self) -> None:
+        """Indignant ngambek huff-jump + intense anger shake + triple steam burst."""
+        self._vy = -245.0
+        self._vsx = 0.65
+        self._vsy = -0.45
+        self._trigger_shake(duration=0.52, amplitude=8.8)
+        self._huff_cooldown = 1.6
+        self._spawn_steam_burst(count=3)
+
+    # ------------------------------------------------------
+
     def step(self, dt: float) -> PuppetPoseSnapshot:
-        """Advance simulation by dt seconds and return current pose snapshot."""
         dt = max(0.001, min(0.05, float(dt)))
         self._elapsed += dt
         t = self._elapsed
@@ -247,7 +274,6 @@ class Puppet25DEngine:
                 self._spawn_zzz()
                 self._ambient_spawn_timer = 1.15
 
-        # Damped spring integration
         k_pos, d_pos = 150.0, 15.0
         self._vx += ((choreo.offset_x - self._x) * k_pos - self._vx * d_pos) * dt
         self._vy += ((choreo.offset_y - self._y) * k_pos - self._vy * d_pos) * dt
@@ -267,6 +293,12 @@ class Puppet25DEngine:
             decay = self._shake_timer / max(0.01, self._shake_duration)
             shake_offset = math.sin(t * self._shake_freq) * self._shake_amp * decay
 
+        pat_sway_rot = 0.0
+        if self._pat_sway_timer > 0.0:
+            self._pat_sway_timer = max(0.0, self._pat_sway_timer - dt)
+            envelope = min(1.0, self._pat_sway_timer / 0.5)
+            pat_sway_rot = math.sin(t * 7.8) * 4.4 * envelope
+
         breath = math.sin(t * choreo.breath_speed)
         breath_sy = 1.0 + breath * choreo.breath_amp + self._mouth_level * 0.014
         breath_sx = 1.0 - breath * (choreo.breath_amp * 0.45)
@@ -280,7 +312,7 @@ class Puppet25DEngine:
 
         final_x = self._x + shake_offset + self._smooth_mx * 7.5
         final_y = self._y - breath * 3.0 + self._smooth_my * 3.8
-        final_rot = self._rot + idle_sway_rot + self._smooth_mx * 2.0
+        final_rot = self._rot + idle_sway_rot + pat_sway_rot + self._smooth_mx * 2.0
         final_sx = self._sx * breath_sx
         final_sy = self._sy * breath_sy
         shear_x = -self._smooth_mx * 0.022
@@ -310,18 +342,18 @@ class Puppet25DEngine:
             self._particles.append(
                 EmoteParticle(
                     kind="steam",
-                    x=52.0 + random.uniform(-10.0, 10.0),
-                    y=-6.0 + random.uniform(-6.0, 6.0),
-                    vx=random.uniform(-8.0, 14.0),
-                    vy=random.uniform(-48.0, -28.0),
-                    size=random.uniform(6.0, 11.0),
-                    max_life=0.85,
+                    x=52.0 + random.uniform(-12.0, 12.0),
+                    y=-6.0 + random.uniform(-8.0, 6.0),
+                    vx=random.uniform(-10.0, 16.0),
+                    vy=random.uniform(-52.0, -28.0),
+                    size=random.uniform(6.5, 11.5),
+                    max_life=0.88,
                 )
             )
 
     def _spawn_sparkle(self) -> None:
         angle = random.uniform(0.0, math.tau)
-        dist = random.uniform(46.0, 82.0)
+        dist = random.uniform(44.0, 82.0)
         self._particles.append(
             EmoteParticle(
                 kind="sparkle",
@@ -332,16 +364,16 @@ class Puppet25DEngine:
             )
         )
 
-    def _spawn_heart(self) -> None:
+    def _spawn_heart(self, spread_x: tuple[float, float] = (38.0, 66.0)) -> None:
         self._particles.append(
             EmoteParticle(
                 kind="heart",
-                x=random.uniform(38.0, 66.0),
-                y=random.uniform(-8.0, 14.0),
-                vx=random.uniform(-6.0, 8.0),
-                vy=random.uniform(-30.0, -18.0),
-                size=random.uniform(8.0, 12.0),
-                max_life=1.05,
+                x=random.uniform(spread_x[0], spread_x[1]),
+                y=random.uniform(-14.0, 16.0),
+                vx=random.uniform(-8.0, 10.0),
+                vy=random.uniform(-34.0, -18.0),
+                size=random.uniform(8.5, 13.0),
+                max_life=1.10,
             )
         )
 

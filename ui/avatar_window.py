@@ -48,16 +48,10 @@ class AvatarWindow(QWidget):
     """Window Arona TERPISAH dari jendela utama (v4.8): tanpa bingkai, latar
     transparan, selalu di atas. Isinya `AvatarPanel` (v4.7) yang tetap satu-satunya
     perender sprite. Window hanya tampil bila: jendela utama sudah tampil DAN panel
-    aktif (menyala + ada PNG valid). Tidak mencuri fokus dari kotak ketik.
-
-    v4.9: ukuran bisa diubah dengan rasio 300:440 TERKUNCI (skala 0.50-2.00) lewat
-    roda mouse, tarik pojok kanan-bawah (penanda hanya tampil saat hover), dan menu
-    klik-kanan (preset + reset). Posisi & skala terakhir dilaporkan ke `persist`
-    (debounced; di-flush saat shutdown) dan posisi tersimpan dijepit ke layar aktif
-    saat dipulihkan. Drag di luar pojok = geser seperti v4.8."""
+    aktif (menyala + ada PNG valid). Tidak mencuri fokus dari kotak ketik."""
 
     hide_requested = Signal()
-    scale_changed = Signal(float)   # v4.10: skala baru (agar slider Settings ikut berubah)
+    scale_changed = Signal(float)
 
     def __init__(
         self,
@@ -76,7 +70,7 @@ class AvatarWindow(QWidget):
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setAttribute(Qt.WA_QuitOnClose, False)   # menutup window ini tak mengakhiri aplikasi
+        self.setAttribute(Qt.WA_QuitOnClose, False)
         self.setStyleSheet("#avatarWindow, #avatarPanel { background: transparent; }")
         self._scale: float = clamp_avatar_scale(initial_scale)
         width, height = compute_avatar_size(self._scale)
@@ -88,7 +82,6 @@ class AvatarWindow(QWidget):
         self._panel.setMaximumWidth(16777215)
         self._panel.setMinimumWidth(0)
         self._panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        # Panel hanya menggambar: mouse (geser, roda, hover, klik kanan) langsung ke window ini.
         self._panel.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         layout.addWidget(self._panel)
         self._grip = _ResizeGrip(self)
@@ -96,9 +89,11 @@ class AvatarWindow(QWidget):
         self._position_grip()
         self._host_visible = False
         self._drag_offset: Optional[QPoint] = None
-        self._mode: Optional[str] = None             # "move" | "resize" selama tombol kiri ditekan
+        self._mode: Optional[str] = None
         self._resize_origin = QPoint(0, 0)
         self._resize_base_scale = self._scale
+        self._last_press_rel = QPoint(0, 0)
+        self._last_global_pt = QPoint(0, 0)
         self._hovered = False
         self._leave_pending = False
         self._saved_pos = self._sanitize_pos(initial_pos)
@@ -128,7 +123,6 @@ class AvatarWindow(QWidget):
 
     @property
     def grip_visible(self) -> bool:
-        """Penanda pojok digambar HANYA saat kursor di atas window."""
         return self._hovered and not self._closed and not self._grip.isHidden()
 
     @property
@@ -140,12 +134,10 @@ class AvatarWindow(QWidget):
         return (not self._closed) and self._host_visible and self._panel.active
 
     def set_host_visible(self, visible: bool) -> None:
-        """Dipanggil jendela utama: True saat sudah tampil (belum ada yang tampil sebelum itu)."""
         self._host_visible = bool(visible)
         self._sync_visibility()
 
     def place_default(self) -> None:
-        """Pojok kanan-bawah area layar yang tersedia (di luar taskbar)."""
         try:
             screen = QGuiApplication.primaryScreen()
             if screen is None:
@@ -154,31 +146,25 @@ class AvatarWindow(QWidget):
             x = area.right() - self.width() - AVATAR_WINDOW_MARGIN + 1
             y = area.bottom() - self.height() - AVATAR_WINDOW_MARGIN + 1
             self.move(max(area.left(), x), max(area.top(), y))
-        except Exception as e:  # noqa: BLE001 — penempatan kosmetik, tak boleh mengganggu
+        except Exception as e:  # noqa: BLE001
             logger.debug("Penempatan window avatar dilewati: {}", e)
 
     def set_scale(self, scale: float) -> bool:
-        """Ubah skala (rasio terkunci), jaga bagian bawah-tengah tetap di tempat, lalu
-        pastikan tetap terlihat di layar. True bila ukuran berubah."""
         if self._apply_scale(scale, anchor="bottom_center"):
             self._keep_on_screen()
             return True
         return False
 
     def reset_geometry(self) -> None:
-        """Skala 100% + kembali ke pojok kanan-bawah layar utama; disimpan."""
         self._apply_scale(1.0, anchor="top_left")
         self._placed = True
         self.place_default()
         self._schedule_persist()
 
     def flush_persist(self) -> None:
-        """Tulis sekarang bila ada perubahan tertunda."""
         self._flush_persist()
 
     def shutdown(self) -> None:
-        """Hentikan panel & tutup window secara permanen (dipakai saat aplikasi ditutup).
-        Perubahan posisi/ukuran yang tertunda ditulis dulu."""
         self._flush_persist()
         self._closed = True
         self._persist_timer.stop()
@@ -207,7 +193,7 @@ class AvatarWindow(QWidget):
             for screen in QGuiApplication.screens():
                 g = screen.availableGeometry()
                 rects.append((g.x(), g.y(), g.width(), g.height()))
-        except Exception as e:  # noqa: BLE001 — layar tak terbaca -> pakai fallback
+        except Exception as e:  # noqa: BLE001
             logger.debug("Daftar layar tak terbaca: {}", e)
         return rects
 
@@ -277,7 +263,7 @@ class AvatarWindow(QWidget):
         top_left = self.frameGeometry().topLeft()
         try:
             self._persist(int(top_left.x()), int(top_left.y()), float(self._scale))
-        except Exception as e:  # noqa: BLE001 — gagal menyimpan posisi tak boleh mengganggu aplikasi
+        except Exception as e:  # noqa: BLE001
             logger.warning("Gagal menyimpan posisi/ukuran window avatar: {}", e)
 
     def _sync_visibility(self) -> None:
@@ -296,9 +282,9 @@ class AvatarWindow(QWidget):
         w = max(1.0, float(self.width()))
         h = max(1.0, float(self.height()))
         pos = event.position()
-        nx = (float(pos.x()) / w) * 2.0 - 1.0
-        ny = (float(pos.y()) / h) * 2.0 - 1.0
-        self._panel.set_pointer_normalized(nx, ny)
+        rx, ry = float(pos.x()), float(pos.y())
+        self._panel.set_pointer_normalized((rx / w) * 2.0 - 1.0, (ry / h) * 2.0 - 1.0)
+        self._panel.on_pointer_move(rx, ry, dragging=False)
 
     # ---------- event ----------
 
@@ -311,6 +297,7 @@ class AvatarWindow(QWidget):
         self._leave_pending = False
         self._grip.hide()
         self._panel.set_pointer_normalized(0.0, 0.0)
+        self._panel.reset_touch_tracking()
         super().hideEvent(event)
 
     def enterEvent(self, event) -> None:  # noqa: N802
@@ -322,11 +309,12 @@ class AvatarWindow(QWidget):
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         if self._mode == "resize":
-            self._leave_pending = True   # kursor boleh keluar sebentar saat menarik pojok
+            self._leave_pending = True
         else:
             self._hovered = False
             self._grip.hide()
             self._panel.set_pointer_normalized(0.0, 0.0)
+            self._panel.reset_touch_tracking()
         super().leaveEvent(event)
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
@@ -339,25 +327,39 @@ class AvatarWindow(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:
-            if self._grip_rect().contains(event.position().toPoint()):
+            rel_pt = event.position().toPoint()
+            glob_pt = event.globalPosition().toPoint()
+            self._last_press_rel = rel_pt
+            self._last_global_pt = glob_pt
+            if self._grip_rect().contains(rel_pt):
                 self._mode = "resize"
-                self._resize_origin = event.globalPosition().toPoint()
+                self._resize_origin = glob_pt
                 self._resize_base_scale = self._scale
             else:
                 self._mode = "move"
-                self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                self._drag_offset = glob_pt - self.frameGeometry().topLeft()
+                self._panel.on_pointer_press(
+                    float(rel_pt.x()), float(rel_pt.y()), float(glob_pt.x()), float(glob_pt.y())
+                )
             event.accept()
         else:
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._mode == "resize" and (event.buttons() & Qt.LeftButton):
-            d = event.globalPosition().toPoint() - self._resize_origin
+            glob_pt = event.globalPosition().toPoint()
+            self._last_global_pt = glob_pt
+            d = glob_pt - self._resize_origin
             delta_scale = (d.x() / AVATAR_WINDOW_WIDTH + d.y() / AVATAR_WINDOW_HEIGHT) / 2.0
             self._apply_scale(self._resize_base_scale + delta_scale, anchor="top_left")
             event.accept()
         elif self._mode == "move" and self._drag_offset is not None and (event.buttons() & Qt.LeftButton):
-            self.move(event.globalPosition().toPoint() - self._drag_offset)
+            glob_pt = event.globalPosition().toPoint()
+            self._last_global_pt = glob_pt
+            self.move(glob_pt - self._drag_offset)
+            if hasattr(event, "position"):
+                p = event.position()
+                self._panel.on_pointer_move(float(p.x()), float(p.y()), dragging=True)
             event.accept()
         else:
             self._forward_hover_pointer(event)
@@ -369,11 +371,21 @@ class AvatarWindow(QWidget):
         self._drag_offset = None
         if finished is not None:
             self._schedule_persist()
+            rel_pt = event.position().toPoint() if hasattr(event, "position") else self._last_press_rel
+            glob_pt = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else self._last_global_pt
+            self._panel.on_pointer_release(
+                float(rel_pt.x()),
+                float(rel_pt.y()),
+                float(glob_pt.x()),
+                float(glob_pt.y()),
+                was_resize=(finished == "resize"),
+            )
         if self._leave_pending:
             self._leave_pending = False
             self._hovered = False
             self._grip.hide()
             self._panel.set_pointer_normalized(0.0, 0.0)
+            self._panel.reset_touch_tracking()
         super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802

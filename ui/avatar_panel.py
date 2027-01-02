@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from avatar.expression import Expression
 from avatar.puppet_25d import EmoteParticle, Puppet25DEngine, PuppetPoseSnapshot
 from avatar.sprite_resolver import SpriteResolver
+from avatar.touch_detector import TouchGestureDetector
 from config.constants import (
     AVATAR_BLINK_DURATION_SECONDS,
     AVATAR_BLINK_MAX_SECONDS,
@@ -22,10 +23,11 @@ from config.constants import (
     AVATAR_MOUTH_OPEN_THRESHOLD,
 )
 from config.logger import logger
+from ui.sprite_sanitizer import sanitize_pixmap_if_needed
 
-_MOUTH_STALE_SECONDS = 0.6   # tanpa update mulut selama ini -> mulut dipaksa tertutup
+_MOUTH_STALE_SECONDS = 0.6
 _PIXMAP_CACHE_MAX = 24
-_TARGET_FRAME_MS = 16        # ~60 FPS untuk animasi pegas 2.5D & partikel ekspresi
+_TARGET_FRAME_MS = 16
 
 
 def _rest_pose(expression: str) -> PuppetPoseSnapshot:
@@ -47,10 +49,10 @@ def _rest_pose(expression: str) -> PuppetPoseSnapshot:
 class AvatarPanel(QWidget):
     """Panel avatar 2.5D berbasis PNG di kolom kanan Chat & AvatarWindow.
     Pemilihan sprite tetap di SpriteResolver, sedangkan gerak pegas 2.5D,
-    napas squash-and-stretch, parallax kursor, serta VFX ekspresi anime
-    dijalankan lewat Puppet25DEngine."""
+    deteksi elus/colek, serta VFX ekspresi anime dijalankan di sini."""
 
     active_changed = Signal(bool)
+    touch_triggered = Signal(str)  # v4.15: "headpat" | "poke" | "multi_poke"
 
     def __init__(self, assets_dir: Union[str, Path], enabled: bool = True, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -79,6 +81,7 @@ class AvatarPanel(QWidget):
         self._vfx_enabled = True
         self._head_anchor_ratio = 0.24
         self._puppet = Puppet25DEngine(initial_expression=self._expression)
+        self._touch = TouchGestureDetector()
         self._pose: PuppetPoseSnapshot = _rest_pose(self._expression)
 
         self._timer = QTimer(self)
@@ -164,6 +167,7 @@ class AvatarPanel(QWidget):
             self._mouth_open = False
             self._puppet.set_mouth_level(0.0)
             self._puppet.set_pointer_normalized(0.0, 0.0)
+            self._touch.reset()
         self._refresh()
 
     def set_vfx_enabled(self, enabled: bool) -> None:
@@ -172,6 +176,62 @@ class AvatarPanel(QWidget):
 
     def set_pointer_normalized(self, nx: float, ny: float) -> None:
         self._puppet.set_pointer_normalized(nx, ny)
+
+    # ---------- V4.15 Touch Hooks ----------
+
+    def play_touch_impulse(self, gesture: str) -> None:
+        if gesture == "headpat":
+            self._puppet.trigger_headpat()
+        elif gesture == "multi_poke":
+            self._puppet.trigger_multi_poke()
+        elif gesture == "poke":
+            self._puppet.trigger_poke()
+        self._pose = self._puppet.step(0.004)
+        self.update()
+
+    def on_pointer_press(self, rel_x: float, rel_y: float, global_x: float, global_y: float) -> None:
+        if not self.active or self._shut_down:
+            return
+        self._touch.on_press(rel_x, rel_y, global_x, global_y, time.monotonic())
+
+    def on_pointer_move(self, rel_x: float, rel_y: float, dragging: bool = False) -> None:
+        if not self.active or self._shut_down:
+            return
+        gesture = self._touch.on_move(
+            rel_x, rel_y, float(self.width()), float(self.height()), time.monotonic(), dragging=dragging
+        )
+        if gesture:
+            self.play_touch_impulse(gesture)
+            self.touch_triggered.emit(gesture)
+
+    def on_pointer_release(
+        self,
+        rel_x: float,
+        rel_y: float,
+        global_x: float,
+        global_y: float,
+        was_resize: bool = False,
+    ) -> None:
+        if not self.active or self._shut_down:
+            return
+        gesture = self._touch.on_release(
+            rel_x,
+            rel_y,
+            global_x,
+            global_y,
+            float(self.width()),
+            float(self.height()),
+            time.monotonic(),
+            was_resize=was_resize,
+        )
+        if gesture:
+            self.play_touch_impulse(gesture)
+            self.touch_triggered.emit(gesture)
+
+    def reset_touch_tracking(self) -> None:
+        self._touch.reset()
+
+    # ---------------------------------------
 
     def reload_assets(self) -> None:
         self._resolver.reset()
@@ -182,6 +242,7 @@ class AvatarPanel(QWidget):
 
     def shutdown(self) -> None:
         self._shut_down = True
+        self._touch.reset()
         self._timer.stop()
 
     # ---------- internal ----------
@@ -195,6 +256,7 @@ class AvatarPanel(QWidget):
         if pm.isNull():
             logger.debug("QPixmap gagal memuat sprite: {}", path.name)
             return None
+        pm = sanitize_pixmap_if_needed(pm)
         if len(self._pixmap_cache) >= _PIXMAP_CACHE_MAX:
             self._pixmap_cache.pop(next(iter(self._pixmap_cache)))
         self._pixmap_cache[path] = pm
@@ -259,14 +321,14 @@ class AvatarPanel(QWidget):
         w = max(1.0, float(self.width()))
         h = max(1.0, float(self.height()))
         pos = event.position()
-        self._puppet.set_pointer_normalized(
-            (float(pos.x()) / w) * 2.0 - 1.0,
-            (float(pos.y()) / h) * 2.0 - 1.0,
-        )
+        rx, ry = float(pos.x()), float(pos.y())
+        self._puppet.set_pointer_normalized((rx / w) * 2.0 - 1.0, (ry / h) * 2.0 - 1.0)
+        self.on_pointer_move(rx, ry, dragging=False)
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         self._puppet.set_pointer_normalized(0.0, 0.0)
+        self._touch.reset()
         super().leaveEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802
